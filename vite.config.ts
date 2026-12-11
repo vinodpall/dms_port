@@ -31,12 +31,25 @@ const rtcProxyPlugin = (): Plugin => ({
   configurePreviewServer: (s) => { s.middlewares.use(rtcProxy) },
 })
 
+const apiTarget = process.env.VITE_API_TARGET || 'http://39.185.83.71:8002'
+const wsTarget = apiTarget.replace(/^http/, 'ws')
+
 export default defineConfig({
   plugins: [vue(), rtcProxyPlugin()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
     port: 5174,
     strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/ws': { target: wsTarget, ws: true, changeOrigin: true },
+    },
+  },
+  preview: {
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/ws': { target: wsTarget, ws: true, changeOrigin: true },
+    },
   },
   build: { chunkSizeWarningLimit: 1500 },
 })

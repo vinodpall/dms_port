@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { routeLoading } from '@/router'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import { buildTheme } from '@/theme'
@@ -7,6 +8,7 @@ import { useSession } from '@/stores/session'
 import ToastHost from '@/components/ToastHost.vue'
 
 const session = useSession()
+const router = useRouter()
 const theme = computed(() => buildTheme(session.dark))
 /** 路由懒加载超过 120ms 时显示顶部进度条，避免点击后“没反应” */
 const showBar = ref(false)
@@ -15,6 +17,23 @@ watch(routeLoading, (v) => {
   clearTimeout(timer)
   if (v) timer = window.setTimeout(() => { showBar.value = true }, 120)
   else showBar.value = false
+})
+
+const onUnauthorized = () => {
+  session.clearSession()
+  if (router.currentRoute.value.name !== 'login') {
+    router.replace({ name: 'login' })
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('dms:unauthorized', onUnauthorized)
+  if (session.authed) {
+    session.refreshMe()
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('dms:unauthorized', onUnauthorized)
 })
 </script>
 <template>

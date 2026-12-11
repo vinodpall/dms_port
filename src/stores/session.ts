@@ -1,37 +1,120 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { DEMO_ACCOUNTS, DEMO_PASSWORD, ROLES, type RoleKey } from '@/constants'
+import { ROLES, type RoleKey } from '@/constants'
+import { authApi, type LoginOut, type MeOut, type RoleBrief, type UserBrief } from '@/api/auth'
+import { ApiError, PROFILE_KEY, getToken, removeToken, setToken } from '@/api/client'
 import { lsGet, lsSet } from '@/utils'
 
+interface StoredProfile {
+  user: UserBrief
+  role: RoleBrief
+  roles: RoleBrief[]
+  pages: string[]
+  actions: string[]
+  is_all?: boolean
+}
+
+function loadProfile(): StoredProfile | null {
+  const raw = lsGet(PROFILE_KEY)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as StoredProfile
+  } catch {
+    return null
+  }
+}
+
+function mapRoleKey(code?: string | null): RoleKey {
+  if (!code) return 'admin'
+  const c = code.toLowerCase()
+  if (c === 'admin' || c === 'super_admin' || c === 'sys_admin') return 'admin'
+  if (c in ROLES) return c as RoleKey
+  return 'admin'
+}
+
 export const useSession = defineStore('session', () => {
-  const savedAuth = lsGet('portal-auth')
-  const role = ref<RoleKey>((savedAuth && savedAuth in ROLES ? savedAuth : 'admin') as RoleKey)
-  const authed = ref(!!(savedAuth && savedAuth in ROLES))
-  
+  const cached = getToken() ? loadProfile() : null
+  const profile = ref<StoredProfile | null>(cached)
+  const authed = ref<boolean>(!!getToken())
+  const role = ref<RoleKey>(mapRoleKey(cached?.role?.code))
+
   // 赛博风格固定为深色模式
   const dark = computed(() => true)
-  const info = computed(() => ROLES[role.value])
-  
+  const info = computed(() => {
+    const p = profile.value
+    if (p?.user) {
+      const user = p.user.full_name || p.user.username
+      const name = p.role?.name || ROLES[role.value].name
+      return { name, user, init: user.slice(0, 1) || '用' }
+    }
+    return ROLES[role.value]
+  })
+
+  const user = computed(() => profile.value?.user ?? null)
+  const roles = computed(() => profile.value?.roles ?? [])
+  const pages = computed(() => profile.value?.pages ?? [])
+  const actions = computed(() => profile.value?.actions ?? [])
+
   watch(() => role.value, () => {
     document.documentElement.setAttribute('data-theme', 'dark')
     document.documentElement.setAttribute('data-skin', 'cyber')
   }, { immediate: true })
 
-  /** 演示登录：账号见 DEMO_ACCOUNTS，统一密码 DEMO_PASSWORD；接后端时替换为真实接口 */
-  async function login(u: string, pwd: string, remember: boolean): Promise<string | null> {
-    await new Promise((r) => setTimeout(r, 700))
-    const acc = DEMO_ACCOUNTS.find((a) => a.u === u.trim())
-    if (!acc || pwd !== DEMO_PASSWORD) return '账号或密码错误'
-    role.value = acc.role
+  function applyAuth(data: Pick<LoginOut | MeOut, 'user' | 'role' | 'roles' | 'pages' | 'actions'> & { is_all?: boolean }) {
+    const next: StoredProfile = {
+      user: data.user,
+      role: data.role,
+      roles: data.roles ?? [],
+      pages: data.pages ?? [],
+      actions: data.actions ?? [],
+      is_all: data.is_all,
+    }
+    profile.value = next
+    role.value = mapRoleKey(data.role?.code)
     authed.value = true
-    lsSet('portal-auth', remember ? acc.role : '')
-    return null
+    lsSet(PROFILE_KEY, JSON.stringify(next))
   }
-  
-  function logout() { 
+
+  async function login(u: string, pwd: string, remember: boolean): Promise<string | null> {
+    try {
+      const res = await authApi.login({ username: u.trim(), password: pwd, remember })
+      setToken(res.access_token, remember)
+      applyAuth(res)
+      return null
+    } catch (e) {
+      if (e instanceof ApiError) return e.message
+      return '登录失败，请稍后重试'
+    }
+  }
+
+  async function refreshMe(): Promise<boolean> {
+    if (!getToken()) {
+      authed.value = false
+      profile.value = null
+      return false
+    }
+    try {
+      const me = await authApi.me()
+      applyAuth(me)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function clearSession() {
     authed.value = false
-    lsSet('portal-auth', '') 
+    profile.value = null
+    removeToken()
+    lsSet('portal-auth', '')
   }
-  
-  return { role, authed, login, logout, dark, info }
+
+  function logout() {
+    if (getToken()) {
+      authApi.logout().catch(() => {})
+    }
+    clearSession()
+  }
+
+  return { role, authed, user, roles, pages, actions, login, logout, clearSession, refreshMe, dark, info }
 })

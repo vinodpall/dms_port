@@ -5,8 +5,9 @@ import { RollbackOutlined, FullscreenOutlined, BellOutlined } from '@ant-design/
 import DonutChart from '@/components/proto/DonutChart.vue'
 import LineChart from '@/components/proto/LineChart.vue'
 import ScenePlan from '@/components/proto/ScenePlan.vue'
-import { SCENES, SCENE_STATUS, SCENE_TYPES, TYPE_COLOR } from '@/mock/scenes'
-import { pad, rng } from '@/utils'
+import { SCENE_STATUS, SCENE_TYPES, TYPE_COLOR, type PlanItem, type SceneStatus } from '@/mock/scenes'
+import { scenesApi, type BookingOut, type SceneEventOut, type SceneOut } from '@/api/scenes'
+import { pad } from '@/utils'
 
 document.title = '训练场实时态势 · 具身智能训练场'
 const router = useRouter()
@@ -14,56 +15,166 @@ const router = useRouter()
 const scale = ref(1)
 const fit = () => { scale.value = Math.min(window.innerWidth / 1920, window.innerHeight / 1080) }
 const now = ref(new Date())
-let t1 = 0, t2 = 0
+let t1 = 0, t2 = 0, t3 = 0
 const evOff = ref(0)
+
+const scenes = ref<SceneOut[]>([])
+const screenData = ref<Record<string, unknown>>({})
+const rawEvents = ref<SceneEventOut[]>([])
+const todayBookings = ref<BookingOut[]>([])
+
+function todayStr() {
+  const d = new Date()
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+async function loadAll() {
+  const td = todayStr()
+  const [scrRes, listRes, evRes, bkRes] = await Promise.allSettled([
+    scenesApi.screen(),
+    scenesApi.list({ size: 100 }),
+    scenesApi.events({ limit: 20 }),
+    scenesApi.calendarBookings({ date_from: td, date_to: td }),
+  ])
+  if (scrRes.status === 'fulfilled' && scrRes.value) screenData.value = scrRes.value
+  if (listRes.status === 'fulfilled') scenes.value = listRes.value.items ?? []
+  if (evRes.status === 'fulfilled') rawEvents.value = evRes.value ?? []
+  if (bkRes.status === 'fulfilled') todayBookings.value = bkRes.value ?? []
+}
+
 onMounted(() => {
   fit(); window.addEventListener('resize', fit)
+  loadAll()
   t1 = window.setInterval(() => (now.value = new Date()), 1000)
-  t2 = window.setInterval(() => (evOff.value = (evOff.value + 1) % EVENTS.length), 2800)
+  t2 = window.setInterval(() => {
+    if (rawEvents.value.length > 1) evOff.value = (evOff.value + 1) % rawEvents.value.length
+  }, 2800)
+  t3 = window.setInterval(loadAll, 30000)
 })
-onBeforeUnmount(() => { window.removeEventListener('resize', fit); clearInterval(t1); clearInterval(t2) })
+onBeforeUnmount(() => { window.removeEventListener('resize', fit); clearInterval(t1); clearInterval(t2); clearInterval(t3) })
+
 const clock = computed(() => `${pad(now.value.getHours())}:${pad(now.value.getMinutes())}:${pad(now.value.getSeconds())}`)
 const dateStr = computed(() => { const d = now.value; return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} 星期${'日一二三四五六'[d.getDay()]}` })
 const goFull = () => document.documentElement.requestFullscreen?.().catch(() => {})
 const back = () => (window.opener ? window.close() : router.push('/m/scene'))
 
-/** 当前使用中的场景（示例） */
-const INUSE: Record<string, string> = { 'SC-001': '一组 · 综合科目', 'SC-002': '二组 · 攀爬训练', 'SC-004': '三组 · 巡检演练', 'SC-006': '应急组 · 水面搜救' }
-const KPIS = [
-  { l: '场景总数', v: SCENES.length, u: '个' },
-  { l: '启用中', v: SCENES.filter((s) => s.status === 'active').length, u: '个' },
-  { l: '使用中', v: Object.keys(INUSE).length, u: '个' },
-  { l: '场地面积', v: SCENES.reduce((a, s) => a + s.area, 0).toLocaleString('en-US'), u: 'm²' },
-  { l: '今日预约', v: 14, u: '场' },
-  { l: '累计使用', v: '—', u: 'h' },
-]
-const byType = SCENE_TYPES.map((t) => ({ label: t, color: TYPE_COLOR[t], value: SCENES.filter((s) => s.type === t).length, area: SCENES.filter((s) => s.type === t).reduce((a, s) => a + s.area, 0) })).filter((x) => x.value)
-const usage = SCENES.filter((s) => s.status === 'active' || s.status === 'trial').map((s, i) => ({ name: s.name, v: [92, 86, 78, 74, 61, 48, 42][i] ?? 30, c: TYPE_COLOR[s.type] }))
+const typeColor = (t?: string | null) => (t && TYPE_COLOR[t]) || '#2ED3E6'
+const statusMeta = (s?: string | null) =>
+  (s && SCENE_STATUS[s as SceneStatus]) || { t: s || '-', c: '#8EA6BE', b: 'default' as const }
 
-const r = rng(11)
+const nowHHMM = computed(() => `${pad(now.value.getHours())}:${pad(now.value.getMinutes())}`)
+
+const activeTodayBookings = computed(() =>
+  todayBookings.value.filter((b) => b.status !== 'cancelled')
+)
+
+const inUseMap = computed<Record<number, string>>(() => {
+  const m: Record<number, string> = {}
+  const curT = nowHHMM.value
+  for (const b of activeTodayBookings.value) {
+    if (b.status === 'confirmed' && b.time_start <= curT && curT <= b.time_end) {
+      m[b.scene_id] = `${b.team}${b.purpose ? ' · ' + b.purpose : ''}`
+    }
+  }
+  return m
+})
+
+const KPIS = computed(() => [
+  { l: '场景总数', v: scenes.value.length, u: '个' },
+  { l: '启用中', v: scenes.value.filter((s) => s.status === 'active').length, u: '个' },
+  { l: '使用中', v: Object.keys(inUseMap.value).length, u: '个' },
+  { l: '场地面积', v: scenes.value.reduce((a, s) => a + Number(s.area || 0), 0).toLocaleString('en-US'), u: 'm²' },
+  { l: '今日预约', v: activeTodayBookings.value.length, u: '场' },
+  { l: '设备总数', v: scenes.value.reduce((a, s) => a + Number(s.device_count || 0), 0), u: '台' },
+])
+
+const byType = computed(() => {
+  const types = Array.from(new Set([...SCENE_TYPES, ...scenes.value.map((s) => s.type)]))
+  return types
+    .map((t) => ({
+      label: t,
+      color: typeColor(t),
+      value: scenes.value.filter((s) => s.type === t).length,
+      area: scenes.value.filter((s) => s.type === t).reduce((a, s) => a + Number(s.area || 0), 0),
+    }))
+    .filter((x) => x.value > 0)
+})
+
+const usage = computed(() => {
+  const active = scenes.value.filter((s) => s.status === 'active' || s.status === 'trial')
+  return active.slice(0, 7).map((s) => {
+    const bks = activeTodayBookings.value.filter((b) => b.scene_id === s.id)
+    const mins = bks.reduce((acc, b) => {
+      const [sh, sm] = b.time_start.split(':').map(Number)
+      const [eh, em] = b.time_end.split(':').map(Number)
+      return acc + Math.max(0, (eh * 60 + em) - (sh * 60 + sm))
+    }, 0)
+    const pct = Math.min(100, Math.round((mins / (12 * 60)) * 100))
+    return { name: s.name, v: pct, c: typeColor(s.type) }
+  })
+})
+
 const hours = Array.from({ length: 24 }, (_, i) => i)
-const trendUse = hours.map((h) => (h < 7 || h > 21 ? (r() > 0.6 ? 1 : 0) : Math.round(2 + 3 * Math.sin(((h - 7) / 14) * Math.PI) + r())))
-const trendPeople = hours.map((h) => (h < 7 || h > 21 ? Math.round(r() * 2) : Math.round(6 + 14 * Math.sin(((h - 7) / 14) * Math.PI) + r() * 4)))
 const trendLabels = hours.map((h) => (h % 3 === 0 ? pad(h) + ':00' : ''))
+const trendUse = computed(() =>
+  hours.map((h) => {
+    const hh = `${pad(h)}:00`
+    const hhEnd = `${pad(h)}:59`
+    return activeTodayBookings.value.filter((b) => b.time_start <= hhEnd && b.time_end >= hh).length
+  })
+)
+const trendDevices = computed(() =>
+  hours.map((h) => {
+    const hh = `${pad(h)}:00`
+    const hhEnd = `${pad(h)}:59`
+    const sids = new Set(activeTodayBookings.value.filter((b) => b.time_start <= hhEnd && b.time_end >= hh).map((b) => b.scene_id))
+    let total = 0
+    for (const sid of sids) {
+      total += Number(scenes.value.find((s) => s.id === sid)?.device_count || 1)
+    }
+    return total
+  })
+)
 
-const EVENTS = [
-  { lv: 'warn', t: '09:42:18', s: '巡检模拟区', m: '噪声 63 dB 超过预警阈值' },
-  { lv: 'info', t: '09:40:05', s: '综合训练场 A', m: '预约开始 · 一组 综合科目' },
-  { lv: 'bad', t: '09:36:51', s: '水域救援池', m: '2 号造浪机 电机过热停机' },
-  { lv: 'info', t: '09:31:22', s: '楼梯攀爬区', m: '门禁通行 · 二组 3 人' },
-  { lv: 'warn', t: '09:28:10', s: '水域救援池', m: '环境湿度 78% 偏高' },
-  { lv: 'info', t: '09:22:47', s: '操作训练间', m: '进入维护模式 · 预计 14:00 恢复' },
-  { lv: 'info', t: '09:15:03', s: '室外越野道', m: '场地巡查完成 · 状态正常' },
-  { lv: 'warn', t: '09:08:39', s: '复杂地形区', m: '起伏地形块 #4 位移待复位' },
-]
-const events = computed(() => Array.from({ length: 6 }, (_, i) => EVENTS[(evOff.value + i) % EVENTS.length]))
-const CAMS = SCENES.filter((s) => s.plan?.length).slice(0, 4).map((s, i) => ({ s, n: `CAM-${pad([1, 4, 9, 7][i])}` }))
-const BOOK = [
-  { t: '08:30–10:00', s: '楼梯攀爬区', team: '二组', st: 'done' }, { t: '09:00–11:30', s: '综合训练场 A', team: '一组', st: 'run' },
-  { t: '09:30–11:00', s: '巡检模拟区', team: '三组', st: 'run' }, { t: '09:30–12:00', s: '水域救援池', team: '应急组', st: 'run' },
-  { t: '13:00–15:00', s: '复杂地形区', team: '二组', st: 'wait' }, { t: '14:00–16:30', s: '室外越野道', team: '外部单位', st: 'wait' },
-  { t: '15:30–17:00', s: '楼梯攀爬区', team: '一组', st: 'wait' },
-]
+const displayEvents = computed(() => {
+  const list = rawEvents.value
+  if (!list.length) return []
+  const count = Math.min(6, list.length)
+  return Array.from({ length: count }, (_, i) => {
+    const ev = list[(evOff.value + i) % list.length]
+    const lv = ev.level === 'error' || ev.level === 'bad' ? 'bad' : ev.level === 'warn' || ev.level === 'warning' ? 'warn' : 'info'
+    const t = ev.created_at ? ev.created_at.slice(11, 19) : '--:--:--'
+    return { id: ev.id, lv, t, s: ev.scene_name, m: ev.message }
+  })
+})
+
+function siteOf(s: SceneOut, idx: number): [number, number, number, number] {
+  if (Array.isArray(s.site) && s.site.length === 4) {
+    return [Number(s.site[0]), Number(s.site[1]), Number(s.site[2]), Number(s.site[3])]
+  }
+  const col = idx % 4
+  const row = Math.floor(idx / 4)
+  return [4 + col * 30, 4 + row * 22, 26, 18]
+}
+
+function planOf(s: SceneOut): PlanItem[] {
+  const scPlan = (s as unknown as { plan?: PlanItem[] }).plan
+  if (Array.isArray(scPlan) && scPlan.length) return scPlan
+  return [{ k: 'zone', x: 8, y: 8, w: 144, h: 84, t: s.name }]
+}
+
+const CAMS = computed(() =>
+  scenes.value.slice(0, 4).map((s, i) => ({ s, n: `CAM-${pad(i + 1)}` }))
+)
+
+const BOOK = computed(() => {
+  const curT = nowHHMM.value
+  return activeTodayBookings.value.slice(0, 7).map((b) => {
+    const st: 'done' | 'run' | 'wait' = b.time_end < curT ? 'done' : b.time_start <= curT ? 'run' : 'wait'
+    const sName = b.scene_name || scenes.value.find((s) => s.id === b.scene_id)?.name || `#${b.scene_id}`
+    return { id: b.id, t: `${b.time_start}–${b.time_end}`, s: sName, team: b.team, st }
+  })
+})
 const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '#45E3A8' }, wait: { t: '待开始', c: '#2ED3E6' } } as const
 </script>
 
@@ -71,7 +182,7 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
   <div class="ss-wrap">
     <div class="ss" :style="{ transform: `translate(-50%, -50%) scale(${scale})` }">
       <header class="ss-top">
-        <div class="ss-tl"><span class="ss-date">{{ dateStr }}</span><span class="ss-wea">晴 · 22℃ · 东南风 2 级</span></div>
+        <div class="ss-tl"><span class="ss-date">{{ dateStr }}</span><span class="ss-wea">实时数据 · 自动刷新</span></div>
         <div class="ss-title"><h1>具身智能训练场 · 实时态势</h1><small>EMBODIED AI TRAINING GROUND · REAL-TIME SITUATION</small></div>
         <div class="ss-tr"><span class="ss-clock">{{ clock }}</span><a-button size="small" ghost @click="goFull"><FullscreenOutlined /> 全屏</a-button><a-button size="small" ghost @click="back"><RollbackOutlined /> 返回</a-button></div>
       </header>
@@ -85,13 +196,14 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
           <div class="ss-panel">
             <h3>场景类型分布</h3>
             <div class="ss-dev">
-              <DonutChart :data="byType" :size="170" :title="`${SCENES.length}`" sub="场景总数" />
+              <DonutChart :data="byType" :size="170" :title="`${scenes.length}`" sub="场景总数" />
               <ul class="ss-legend"><li v-for="t in byType" :key="t.label"><i :style="{ background: t.color }" />{{ t.label }}<b>{{ t.value }}<em> 个 · {{ t.area }} m²</em></b></li></ul>
             </div>
           </div>
           <div class="ss-panel grow">
             <h3>场景使用率 <small>今日</small></h3>
             <div v-for="u in usage" :key="u.name" class="ss-bar"><span>{{ u.name }}</span><div><i :style="{ width: u.v + '%' }" /></div><b>{{ u.v }}%</b></div>
+            <div v-if="!usage.length" style="color:#8EA6BE;text-align:center;padding:24px 0">暂无启用场景</div>
           </div>
         </section>
 
@@ -103,45 +215,47 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
               <path d="M2 50 H158 M64 2 V88 M128 2 V88 M94 2 V50" stroke="#244064" stroke-width="2.4" fill="none" />
               <path d="M2 50 H158 M64 2 V88 M128 2 V88 M94 2 V50" stroke="#2ED3E6" stroke-opacity=".35" stroke-width=".25" stroke-dasharray="1.6 1.4" fill="none" />
               <g transform="translate(132 54)"><rect width="22" height="18" rx=".6" fill="#2ED3E6" fill-opacity=".08" stroke="#2ED3E6" stroke-opacity=".4" stroke-width=".3" /><rect x="3" y="3" width="7" height="5" fill="#2ED3E6" fill-opacity=".18" /><rect x="12" y="3" width="7" height="5" fill="#2ED3E6" fill-opacity=".18" /><rect x="3" y="10" width="16" height="5" fill="#2ED3E6" fill-opacity=".12" /><text x="11" y="20.6" text-anchor="middle" fill="#B6CADC" font-size="1.8">综合楼 · 监控中心</text></g>
-              <g v-for="s in SCENES" :key="s.id">
-                <ScenePlan nested :items="s.plan" :labels="false" :anim="!!INUSE[s.id]" :dim="s.status !== 'active'" :x="s.site[0]" :y="s.site[1]" :width="s.site[2]" :height="s.site[3]" />
-                <rect :x="s.site[0]" :y="s.site[1]" :width="s.site[2]" :height="s.site[3]" fill="none" :stroke="INUSE[s.id] ? '#45E3A8' : SCENE_STATUS[s.status].c" :stroke-width="INUSE[s.id] ? .5 : .3" :stroke-opacity="INUSE[s.id] ? 1 : .6">
-                  <animate v-if="INUSE[s.id]" attributeName="stroke-opacity" values="1;.35;1" dur="2.4s" repeatCount="indefinite" />
+              <g v-for="(s, idx) in scenes" :key="s.id">
+                <ScenePlan nested :items="planOf(s)" :labels="false" :anim="!!inUseMap[s.id]" :dim="s.status !== 'active'" :x="siteOf(s, idx)[0]" :y="siteOf(s, idx)[1]" :width="siteOf(s, idx)[2]" :height="siteOf(s, idx)[3]" />
+                <rect :x="siteOf(s, idx)[0]" :y="siteOf(s, idx)[1]" :width="siteOf(s, idx)[2]" :height="siteOf(s, idx)[3]" fill="none" :stroke="inUseMap[s.id] ? '#45E3A8' : statusMeta(s.status).c" :stroke-width="inUseMap[s.id] ? .5 : .3" :stroke-opacity="inUseMap[s.id] ? 1 : .6">
+                  <animate v-if="inUseMap[s.id]" attributeName="stroke-opacity" values="1;.35;1" dur="2.4s" repeatCount="indefinite" />
                 </rect>
               </g>
             </svg>
-            <div v-for="s in SCENES" :key="s.id" class="ss-tag" :class="{ on: INUSE[s.id], [s.status]: true }" :style="{ left: (s.site[0] / 1.6) + '%', top: (s.site[1] / 0.9) + '%', '--c': TYPE_COLOR[s.type] }">
-              <b>{{ s.name }}</b><span>{{ INUSE[s.id] ?? SCENE_STATUS[s.status].t }}</span>
+            <div v-for="(s, idx) in scenes" :key="s.id" class="ss-tag" :class="{ on: inUseMap[s.id], [s.status]: true }" :style="{ left: (siteOf(s, idx)[0] / 1.6) + '%', top: (siteOf(s, idx)[1] / 0.9) + '%', '--c': typeColor(s.type) }">
+              <b>{{ s.name }}</b><span>{{ inUseMap[s.id] ?? statusMeta(s.status).t }}</span>
             </div>
             <div class="ss-map-hd"><span>训练场总平面图</span><em>LIVE</em></div>
             <div class="ss-map-lg"><span><i style="background:#45E3A8" />使用中</span><span><i style="background:#2ED3E6" />空闲</span><span><i style="background:#FFC15C" />维护中</span><span><i style="background:#8EA6BE" />规划中</span></div>
             <i class="ss-c tl" /><i class="ss-c tr" /><i class="ss-c bl" /><i class="ss-c br" />
           </div>
           <div class="ss-panel ss-trend">
-            <h3>24h 场地使用趋势 <span class="ss-lg"><i style="background:#2ED3E6" />在场人次<i style="background:#45E3A8" />使用中场景</span></h3>
-            <LineChart :series="[{ name: '人次', color: '#2ED3E6', data: trendPeople }, { name: '场景', color: '#45E3A8', data: trendUse }]" :labels="trendLabels" :height="170" :min="0" :max="24" />
+            <h3>24h 场地使用趋势 <span class="ss-lg"><i style="background:#2ED3E6" />关联设备<i style="background:#45E3A8" />使用中场景</span></h3>
+            <LineChart :series="[{ name: '设备', color: '#2ED3E6', data: trendDevices }, { name: '场景', color: '#45E3A8', data: trendUse }]" :labels="trendLabels" :height="170" :min="0" :max="Math.max(8, ...trendDevices, ...trendUse)" />
           </div>
         </section>
 
         <section class="ss-col">
           <div class="ss-panel">
-            <h3><BellOutlined /> 场地事件 <small>今日 23 条</small></h3>
-            <TransitionGroup name="ss-al" tag="ul" class="ss-alerts">
-              <li v-for="a in events" :key="a.t + a.s" :class="a.lv"><i />{{ a.t }}<b>{{ a.s }}</b><span>{{ a.m }}</span></li>
+            <h3><BellOutlined /> 场地事件 <small>共 {{ rawEvents.length }} 条</small></h3>
+            <TransitionGroup v-if="displayEvents.length" name="ss-al" tag="ul" class="ss-alerts">
+              <li v-for="a in displayEvents" :key="a.id" :class="a.lv"><i />{{ a.t }}<b>{{ a.s }}</b><span>{{ a.m }}</span></li>
             </TransitionGroup>
+            <div v-else style="color:#8EA6BE;text-align:center;padding:40px 0">暂无场地事件</div>
           </div>
           <div class="ss-panel">
-            <h3>视频监控 <small>4 / 32 路</small></h3>
+            <h3>视频监控 <small>{{ CAMS.length }} 路</small></h3>
             <div class="ss-cams">
               <div v-for="c in CAMS" :key="c.n" class="ss-cam">
-                <div class="view"><ScenePlan :items="c.s.plan" :labels="false" /></div>
+                <div class="view"><ScenePlan :items="planOf(c.s)" :labels="false" /></div>
                 <span class="rec">● REC</span><span class="cn">{{ c.n }} · {{ c.s.name }}</span>
               </div>
             </div>
           </div>
           <div class="ss-panel grow">
-            <h3>今日预约排程 <small>14 场</small></h3>
-            <div v-for="b in BOOK" :key="b.t + b.s" class="ss-book" :class="b.st"><span class="mono">{{ b.t }}</span><b>{{ b.s }}</b><span>{{ b.team }}</span><em :style="{ color: ST[b.st as keyof typeof ST].c, borderColor: ST[b.st as keyof typeof ST].c }">{{ ST[b.st as keyof typeof ST].t }}</em></div>
+            <h3>今日预约排程 <small>{{ activeTodayBookings.length }} 场</small></h3>
+            <div v-for="b in BOOK" :key="b.id" class="ss-book" :class="b.st"><span class="mono">{{ b.t }}</span><b>{{ b.s }}</b><span>{{ b.team }}</span><em :style="{ color: ST[b.st].c, borderColor: ST[b.st].c }">{{ ST[b.st].t }}</em></div>
+            <div v-if="!BOOK.length" style="color:#8EA6BE;text-align:center;padding:24px 0">今日暂无预约</div>
           </div>
         </section>
       </div>

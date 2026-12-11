@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { message } from 'ant-design-vue'
+import { Modal, message } from 'ant-design-vue'
 import {
   DashboardOutlined, AppstoreOutlined, FundProjectionScreenOutlined,
   ToolOutlined, CalendarOutlined, PlusOutlined, SearchOutlined,
-  EditOutlined, MoreOutlined, ExpandOutlined,
+  EditOutlined, ExpandOutlined,
   CheckCircleOutlined, ExclamationCircleOutlined,
   VideoCameraOutlined, SettingOutlined, DownOutlined,
   LeftOutlined, RightOutlined,
@@ -13,10 +13,16 @@ import {
 import ModuleShell from '@/components/proto/ModuleShell.vue'
 import ScenePlan from '@/components/proto/ScenePlan.vue'
 import {
-  SCENES, SCENE_STATUS, SCENE_TYPES, TYPE_COLOR, PLAN_LEGEND, LC_FLOW,
+  SCENE_STATUS, SCENE_TYPES, TYPE_COLOR, PLAN_LEGEND, LC_FLOW,
   FACILITY_CATEGORIES, FACILITY_STATUS,
-  type Scene, type SceneStatus, type SceneFacility,
+  type SceneStatus, type PlanItem,
 } from '@/mock/scenes'
+import {
+  scenesApi,
+  type SceneOut, type SceneDetailOut, type FacilityOut, type FacilityStatusKey,
+  type BookingOut, type BookingStatusKey,
+} from '@/api/scenes'
+import { ApiError } from '@/api/client'
 import { syncSceneAreaName } from './device/store'
 
 document.title = '场景管理 · 具身智能训练场'
@@ -33,154 +39,474 @@ const tab = ref('overview')
 const openScreen = () => window.open(router.resolve('/m/scene/screen').href, '_blank')
 const onTab = (k: string) => { if (k === 'screen') { openScreen(); return } tab.value = k }
 
-// ── 通用 ─────────────────────────────────────────────────
+// ── 通用辅助 ──────────────────────────────────────────────
 const BOOK_STATUS: Record<string, { t: string; c: string }> = {
   confirmed: { t: '已确认', c: '#45E3A8' },
   pending:   { t: '待审核', c: '#FFC15C' },
   cancelled: { t: '已取消', c: '#8EA6BE' },
 }
+const STATUS_KEY_BY_LABEL: Record<string, SceneStatus> = {
+  正式启用: 'active', 试运行: 'trial', 建设中: 'building', 规划中: 'planning', 维护中: 'maint', 已停用: 'retired',
+}
+const FAC_STATUS_KEY_BY_LABEL: Record<string, FacilityStatusKey> = {
+  正常: 'normal', 损坏: 'damaged', 维修中: 'repairing', 已报废: 'scrapped',
+}
+const BOOK_STATUS_KEY_BY_LABEL: Record<string, BookingStatusKey> = {
+  已确认: 'confirmed', 待审核: 'pending', 已取消: 'cancelled',
+}
+
+const typeColor = (t?: string | null) => (t && TYPE_COLOR[t]) || '#2ED3E6'
+const statusMeta = (s?: string | null) =>
+  (s && SCENE_STATUS[s as SceneStatus]) || { t: s || '-', c: '#8EA6BE', b: 'default' as const }
+const facStatusMeta = (s?: string | null) =>
+  (s && FACILITY_STATUS[s]) || { t: s || '-', c: '#8EA6BE' }
+const bookStatusMeta = (s?: string | null) =>
+  (s && BOOK_STATUS[s]) || { t: s || '-', c: '#8EA6BE' }
+
+function errMsg(e: unknown, fallback = '操作失败') {
+  return e instanceof ApiError ? e.message : (e as Error)?.message || fallback
+}
+function fmtDate(v?: string | null) {
+  return v ? v.slice(0, 10) : '-'
+}
+function todayStr() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+function defaultPlan(name: string): PlanItem[] {
+  return [{ k: 'zone', x: 8, y: 8, w: 144, h: 84, t: name }]
+}
+
+// ── 全局场景数据 ──────────────────────────────────────────
+const scenesLoading = ref(false)
+const allScenes = ref<SceneOut[]>([])
+const sceneTypes = ref<string[]>([...SCENE_TYPES])
+const facilityCats = ref<string[]>([...FACILITY_CATEGORIES])
+const planCache = reactive<Record<number, PlanItem[]>>({})
+
+const sceneById = computed(() => {
+  const m = new Map<number, SceneOut>()
+  for (const s of allScenes.value) m.set(s.id, s)
+  return m
+})
+
+function planOf(s: SceneOut): PlanItem[] {
+  return planCache[s.id]?.length ? planCache[s.id] : defaultPlan(s.name)
+}
+
+async function loadOptions() {
+  try {
+    const opt = await scenesApi.options()
+    if (Array.isArray(opt.types) && opt.types.length) {
+      sceneTypes.value = opt.types.map((x: unknown) => (typeof x === 'string' ? x : String((x as { value?: string; label?: string }).value ?? (x as { label?: string }).label ?? '')))
+        .filter(Boolean)
+    }
+    if (Array.isArray(opt.facility_categories) && opt.facility_categories.length) {
+      facilityCats.value = opt.facility_categories.map((x: unknown) => (typeof x === 'string' ? x : String((x as { value?: string; label?: string }).value ?? (x as { label?: string }).label ?? '')))
+        .filter(Boolean)
+    }
+  } catch { /* fallback to defaults */ }
+}
+
+async function loadScenes(keepId?: number) {
+  scenesLoading.value = true
+  try {
+    const res = await scenesApi.list({ size: 200 })
+    allScenes.value = res.items ?? []
+    const targetId = keepId ?? cur.value?.id
+    if (targetId && allScenes.value.some((s) => s.id === targetId)) {
+      cur.value = allScenes.value.find((s) => s.id === targetId) ?? null
+    } else {
+      cur.value = allScenes.value[0] ?? null
+    }
+    if (!fSceneId.value && allScenes.value.length) {
+      fSceneId.value = allScenes.value[0].id
+    }
+  } catch (e) {
+    message.error(errMsg(e, '加载场景列表失败'))
+  } finally {
+    scenesLoading.value = false
+  }
+}
 
 // ── 总览 ─────────────────────────────────────────────────
-const statusCount = (s: SceneStatus) => SCENES.filter(x => x.status === s).length
-const KPIS = computed(() => [
-  { l: '场景总数',   v: SCENES.length,               u: '个',  k: '#2ED3E6' },
-  { l: '正式启用',   v: statusCount('active'),        u: '个',  k: '#45E3A8' },
-  { l: '试运行',     v: statusCount('trial'),         u: '个',  k: '#FFC15C' },
-  { l: '建设中',     v: statusCount('building'),      u: '个',  k: '#5B9BFF' },
-  { l: '维护中',     v: statusCount('maint'),         u: '个',  k: '#FFA940' },
-  { l: '场地总面积', v: SCENES.filter(s => s.status !== 'retired').reduce((a, s) => a + s.area, 0).toLocaleString('en-US'), u: 'm²', k: '#B48CFF' },
-])
-const typeStats = computed(() =>
-  SCENE_TYPES.map(t => ({ t, c: TYPE_COLOR[t], n: SCENES.filter(s => s.type === t).length, area: SCENES.filter(s => s.type === t).reduce((a, s) => a + s.area, 0) })).filter(x => x.n)
-)
-const damagedFacilities = computed(() =>
-  SCENES.flatMap(s => s.facilities.filter(f => f.status !== 'normal').map(f => ({ scene: s.name, sceneId: s.id, ...f })))
-)
-const allUpcomingBookings = computed(() =>
-  SCENES.flatMap(s => s.bookings.map(b => ({ ...b, sceneName: s.name }))).sort((a, b) => (a.date + a.timeStart) < (b.date + b.timeStart) ? -1 : 1).slice(0, 6)
-)
+const damagedFacilities = ref<FacilityOut[]>([])
+const overviewBookings = ref<BookingOut[]>([])
 
-// ── 场景列表 ─────────────────────────────────────────────
+async function loadOverview() {
+  try {
+    const [facRes, bkRes] = await Promise.all([
+      scenesApi.listFacilities({ abnormal: true, size: 50 }),
+      scenesApi.listBookings({ date_from: todayStr(), size: 10 }),
+    ])
+    damagedFacilities.value = facRes.items ?? []
+    overviewBookings.value = bkRes.items ?? []
+  } catch (e) {
+    message.error(errMsg(e, '加载总览数据失败'))
+  }
+}
+
+const statusCount = (s: SceneStatus) => allScenes.value.filter((x) => x.status === s).length
+const KPIS = computed(() => [
+  { l: '场景总数',   v: allScenes.value.length,       u: '个', k: '#2ED3E6' },
+  { l: '正式启用',   v: statusCount('active'),        u: '个', k: '#45E3A8' },
+  { l: '试运行',     v: statusCount('trial'),         u: '个', k: '#FFC15C' },
+  { l: '建设中',     v: statusCount('building'),      u: '个', k: '#5B9BFF' },
+  { l: '维护中',     v: statusCount('maint'),         u: '个', k: '#FFA940' },
+  { l: '场地总面积', v: allScenes.value.filter((s) => s.status !== 'retired').reduce((a, s) => a + Number(s.area || 0), 0).toLocaleString('en-US'), u: 'm²', k: '#B48CFF' },
+])
+const typeStats = computed(() => {
+  const types = Array.from(new Set([...sceneTypes.value, ...allScenes.value.map((s) => s.type)]))
+  return types
+    .map((t) => ({
+      t,
+      c: typeColor(t),
+      n: allScenes.value.filter((s) => s.type === t).length,
+      area: allScenes.value.filter((s) => s.type === t).reduce((a, s) => a + Number(s.area || 0), 0),
+    }))
+    .filter((x) => x.n > 0)
+})
+
+// ── 场景列表与详情 ────────────────────────────────────────
 const f = reactive({ type: '全部', status: '全部', kw: '' })
 const list = computed(() =>
-  SCENES.filter(s =>
-    (f.type === '全部' || s.type === f.type) &&
-    (f.status === '全部' || SCENE_STATUS[s.status].t === f.status) &&
-    (!f.kw || s.name.includes(f.kw) || s.id.includes(f.kw))
-  )
+  allScenes.value.filter((s) => {
+    const kw = f.kw.trim().toLowerCase()
+    const stMatch = f.status === '全部' || statusMeta(s.status).t === f.status || s.status === f.status
+    return (
+      (f.type === '全部' || s.type === f.type) &&
+      stMatch &&
+      (!kw || s.name.toLowerCase().includes(kw) || s.code.toLowerCase().includes(kw))
+    )
+  })
 )
-const cur = ref<Scene>(SCENES[0])
+
+const cur = ref<SceneOut | null>(null)
+const curDetail = ref<SceneDetailOut | null>(null)
+const curFacilities = ref<FacilityOut[]>([])
+const curBookings = ref<BookingOut[]>([])
+const detailLoading = ref(false)
 const detailTab = ref<'base' | 'lc' | 'facility'>('base')
 const planOpen = ref(false)
 
-const sceneFormOpen = ref(false)
-const editingScene = ref<Scene | null>(null)
-const sceneForm = reactive({ name: '', type: '综合', area: 500, capacity: 6, open: '08:00–20:00', owner: '', location: '', difficulty: 3, desc: '' })
-const openAddScene  = () => {
-  editingScene.value = null
-  Object.assign(sceneForm, { name: '', type: '综合', area: 500, capacity: 6, open: '08:00–20:00', owner: '周工', location: '', difficulty: 3, desc: '' })
-  sceneFormOpen.value = true
-}
-const openEditScene = (s: Scene) => { editingScene.value = s; Object.assign(sceneForm, { name: s.name, type: s.type, area: s.area, capacity: s.capacity, open: s.open, owner: s.owner, location: s.location, difficulty: s.difficulty, desc: s.desc }); sceneFormOpen.value = true }
-const submitScene   = () => {
-  const name = sceneForm.name.trim()
-  if (!name) { message.warning('请输入场景名称'); return }
-  if (SCENES.some((s) => s.name === name && s !== editingScene.value)) {
-    message.warning('已存在同名场景')
-    return
+async function loadSceneDetail(sceneId: number) {
+  detailLoading.value = true
+  try {
+    const [detail, facRes, bkRes] = await Promise.all([
+      scenesApi.get(sceneId),
+      scenesApi.listFacilities({ scene_id: sceneId, size: 100 }),
+      scenesApi.listBookings({ scene_id: sceneId, date_from: todayStr(), size: 10 }),
+    ])
+    curDetail.value = detail
+    if (detail.plan?.length) planCache[sceneId] = detail.plan
+    curFacilities.value = facRes.items ?? []
+    curBookings.value = bkRes.items ?? []
+  } catch (e) {
+    message.error(errMsg(e, '加载场景详情失败'))
+  } finally {
+    detailLoading.value = false
   }
-  if (editingScene.value) {
-    const oldName = editingScene.value.name
-    Object.assign(editingScene.value, { ...sceneForm, name })
-    syncSceneAreaName(oldName, name)
-    message.success('场景信息已更新')
-  } else {
-    const todayStr = new Date().toISOString().slice(0, 10)
-    const id = `SC-${String(SCENES.length + 1).padStart(3, '0')}`
-    const newScene: Scene = {
-      id,
-      name,
-      type: sceneForm.type,
-      status: 'planning',
-      area: sceneForm.area,
-      capacity: sceneForm.capacity,
-      open: sceneForm.open,
-      owner: sceneForm.owner || '周工',
-      location: sceneForm.location,
-      difficulty: sceneForm.difficulty,
-      desc: sceneForm.desc,
-      tags: [],
-      createdAt: todayStr,
-      plan: [{ k: 'zone', x: 8, y: 8, w: 144, h: 84, t: name }],
-      site: [8, 8, 24, 18],
-      facilities: [],
-      lifecycle: [{ status: 'planning', date: todayStr, operator: sceneForm.owner || '当前用户', remark: '新建场景立项' }],
-      bookings: [],
-    }
-    SCENES.push(newScene)
-    cur.value = newScene
-    message.success('场景已创建')
-  }
-  sceneFormOpen.value = false
 }
 
+watch(() => cur.value?.id, (id) => {
+  if (id) loadSceneDetail(id)
+  else {
+    curDetail.value = null
+    curFacilities.value = []
+    curBookings.value = []
+  }
+})
+
+const curPlan = computed(() => {
+  if (curDetail.value?.plan?.length) return curDetail.value.plan
+  return cur.value ? defaultPlan(cur.value.name) : []
+})
+
+// 新建 / 编辑场景
+const sceneFormOpen = ref(false)
+const sceneSubmitting = ref(false)
+const editingScene = ref<SceneOut | null>(null)
+const sceneForm = reactive({
+  name: '', type: '综合', area: 500, capacity: 6,
+  open_hours: '08:00–20:00', owner: '', location: '', difficulty: 3, description: '',
+})
+const openAddScene = () => {
+  editingScene.value = null
+  Object.assign(sceneForm, {
+    name: '', type: sceneTypes.value[0] || '综合', area: 500, capacity: 6,
+    open_hours: '08:00–20:00', owner: '', location: '', difficulty: 3, description: '',
+  })
+  sceneFormOpen.value = true
+}
+const openEditScene = (s: SceneOut) => {
+  editingScene.value = s
+  Object.assign(sceneForm, {
+    name: s.name,
+    type: s.type,
+    area: s.area ?? 500,
+    capacity: s.capacity ?? 6,
+    open_hours: s.open_hours ?? '',
+    owner: s.owner ?? '',
+    location: s.location ?? '',
+    difficulty: s.difficulty ?? 3,
+    description: s.description ?? '',
+  })
+  sceneFormOpen.value = true
+}
+async function submitScene() {
+  const name = sceneForm.name.trim()
+  if (!name) { message.warning('请输入场景名称'); return }
+  sceneSubmitting.value = true
+  try {
+    if (editingScene.value) {
+      const oldName = editingScene.value.name
+      const updated = await scenesApi.update(editingScene.value.id, {
+        name,
+        type: sceneForm.type,
+        area: sceneForm.area,
+        capacity: sceneForm.capacity,
+        open_hours: sceneForm.open_hours || null,
+        owner: sceneForm.owner || null,
+        location: sceneForm.location || null,
+        difficulty: sceneForm.difficulty,
+        description: sceneForm.description || null,
+        version: editingScene.value.version,
+      })
+      syncSceneAreaName(oldName, name)
+      message.success('场景信息已更新')
+      sceneFormOpen.value = false
+      await loadScenes(updated.id)
+      await loadSceneDetail(updated.id)
+    } else {
+      const created = await scenesApi.create({
+        name,
+        type: sceneForm.type,
+        area: sceneForm.area,
+        capacity: sceneForm.capacity,
+        open_hours: sceneForm.open_hours || null,
+        owner: sceneForm.owner || null,
+        location: sceneForm.location || null,
+        difficulty: sceneForm.difficulty,
+        description: sceneForm.description || null,
+        tags: [],
+      })
+      message.success('场景已创建')
+      sceneFormOpen.value = false
+      await loadScenes(created.id)
+      await loadOverview()
+    }
+  } catch (e) {
+    message.error(errMsg(e, '保存场景失败'))
+  } finally {
+    sceneSubmitting.value = false
+  }
+}
+
+function deleteScene(s: SceneOut) {
+  Modal.confirm({
+    title: `删除场景「${s.name}」？`,
+    content: '删除后该场景的档案将不可恢复。',
+    okText: '删除',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      try {
+        await scenesApi.delete(s.id)
+        message.success('场景已删除')
+        await loadScenes()
+        await loadOverview()
+      } catch (e) {
+        message.error(errMsg(e, '删除场景失败'))
+      }
+    },
+  })
+}
+
+// 变更状态
 const lcConfirmOpen = ref(false)
+const lcSubmitting = ref(false)
 const lcRemark = ref('')
-const lcTargetStatus = ref<string | null>(null)
+const lcTargetStatus = ref<SceneStatus | null>(null)
 const cameraOpen = ref(false)
-const openChangeStatus = (s: string) => { lcTargetStatus.value = s; lcRemark.value = ''; lcConfirmOpen.value = true }
-const pushStatus = () => {
-  if (!lcTargetStatus.value) return
-  cur.value.status = lcTargetStatus.value as any
-  cur.value.lifecycle.push({ date: new Date().toISOString().slice(0, 10), status: lcTargetStatus.value as any, operator: '当前用户', remark: lcRemark.value || '手动变更状态' })
-  lcConfirmOpen.value = false
-  message.success(`状态已更新为「${(SCENE_STATUS as any)[lcTargetStatus.value].t}」`)
+const openChangeStatus = (s: SceneStatus) => { lcTargetStatus.value = s; lcRemark.value = ''; lcConfirmOpen.value = true }
+async function pushStatus() {
+  if (!cur.value || !lcTargetStatus.value) return
+  lcSubmitting.value = true
+  try {
+    const res = await scenesApi.changeStatus(cur.value.id, {
+      status: lcTargetStatus.value,
+      remark: lcRemark.value.trim() || null,
+    })
+    lcConfirmOpen.value = false
+    const extra = res.affected_bookings ? `（影响 ${res.affected_bookings} 条预约）` : ''
+    message.success(`状态已更新为「${statusMeta(res.status).t}」${extra}`)
+    await loadScenes(res.id)
+    await loadSceneDetail(res.id)
+    await loadOverview()
+  } catch (e) {
+    message.error(errMsg(e, '变更状态失败'))
+  } finally {
+    lcSubmitting.value = false
+  }
 }
 
 // ── 设施管理 ─────────────────────────────────────────────
-const fScene = ref<Scene>(SCENES[0])
+const fSceneId = ref<number | undefined>()
+const fScene = computed(() => (fSceneId.value ? sceneById.value.get(fSceneId.value) ?? null : null))
 const fFilter = reactive({ category: '全部', status: '全部', kw: '' })
-const facilityList = computed(() =>
-  fScene.value.facilities.filter(f =>
-    (fFilter.category === '全部' || f.category === fFilter.category) &&
-    (fFilter.status === '全部' || FACILITY_STATUS[f.status].t === fFilter.status) &&
-    (!fFilter.kw || f.name.includes(fFilter.kw))
-  )
-)
-const setFScene = (id: string) => { fScene.value = SCENES.find(s => s.id === id) ?? SCENES[0] }
+const facLoading = ref(false)
+const facilityList = ref<FacilityOut[]>([])
+const facTotal = ref(0)
 const facPage = ref(1)
 const facPageSize = 10
-const facilityPageList = computed(() => {
-  const start = (facPage.value - 1) * facPageSize
-  return facilityList.value.slice(start, start + facPageSize)
+const facStats = ref<Record<string, number>>({})
+
+async function loadFacilities() {
+  facLoading.value = true
+  try {
+    const res = await scenesApi.listFacilities({
+      scene_id: fSceneId.value,
+      category: fFilter.category !== '全部' ? fFilter.category : undefined,
+      status: fFilter.status !== '全部' ? FAC_STATUS_KEY_BY_LABEL[fFilter.status] : undefined,
+      keyword: fFilter.kw.trim() || undefined,
+      page: facPage.value,
+      size: facPageSize,
+    })
+    facilityList.value = res.items ?? []
+    facTotal.value = res.total ?? 0
+    facStats.value = res.stats ?? {}
+  } catch (e) {
+    message.error(errMsg(e, '加载设施列表失败'))
+  } finally {
+    facLoading.value = false
+  }
+}
+
+let facKwTimer = 0
+watch(() => fFilter.kw, () => {
+  clearTimeout(facKwTimer)
+  facKwTimer = window.setTimeout(() => { facPage.value = 1; loadFacilities() }, 260)
 })
-watch(fFilter, () => { facPage.value = 1 })
-watch(fScene, () => { facPage.value = 1 })
+watch([() => fFilter.category, () => fFilter.status, fSceneId], () => { facPage.value = 1; loadFacilities() })
+watch(facPage, () => { loadFacilities() })
+
+const setFScene = (id: unknown) => { fSceneId.value = typeof id === 'number' ? id : undefined }
+
 const facilityFormOpen = ref(false)
-const editingFacility = ref<SceneFacility | null>(null)
-const facilityForm = reactive({ name: '', category: '障碍设施', qty: 1, spec: '', installedAt: '', remark: '' })
-const openAddFacility  = () => { editingFacility.value = null; Object.assign(facilityForm, { name: '', category: '障碍设施', qty: 1, spec: '', installedAt: '', remark: '' }); facilityFormOpen.value = true }
-const openEditFacility = (f: SceneFacility) => { editingFacility.value = f; Object.assign(facilityForm, f); facilityFormOpen.value = true }
-const submitFacility   = () => { facilityFormOpen.value = false; message.success(editingFacility.value ? '设施已更新（演示）' : '设施已添加（演示）') }
-const changeStatus     = (f: SceneFacility, s: string) => message.success(`${f.name} 状态已更新为「${FACILITY_STATUS[s].t}」（演示）`)
+const facSubmitting = ref(false)
+const editingFacility = ref<FacilityOut | null>(null)
+const facilityForm = reactive({
+  name: '', category: '障碍设施', qty: 1, spec: '', installed_at: '', remark: '',
+})
+const openAddFacility = () => {
+  editingFacility.value = null
+  Object.assign(facilityForm, { name: '', category: facilityCats.value[0] || '障碍设施', qty: 1, spec: '', installed_at: '', remark: '' })
+  facilityFormOpen.value = true
+}
+const openEditFacility = (item: FacilityOut) => {
+  editingFacility.value = item
+  Object.assign(facilityForm, {
+    name: item.name,
+    category: item.category,
+    qty: item.qty,
+    spec: item.spec ?? '',
+    installed_at: item.installed_at ? item.installed_at.slice(0, 10) : '',
+    remark: item.remark ?? '',
+  })
+  facilityFormOpen.value = true
+}
+async function submitFacility() {
+  if (!facilityForm.name.trim()) { message.warning('请输入设施名称'); return }
+  const sceneId = editingFacility.value?.scene_id ?? fSceneId.value
+  if (!sceneId) { message.warning('请先选择所属场景'); return }
+  facSubmitting.value = true
+  try {
+    if (editingFacility.value) {
+      await scenesApi.updateFacility(editingFacility.value.id, {
+        name: facilityForm.name.trim(),
+        category: facilityForm.category,
+        qty: facilityForm.qty,
+        spec: facilityForm.spec.trim() || null,
+        installed_at: facilityForm.installed_at || null,
+        remark: facilityForm.remark.trim() || null,
+      })
+      message.success('设施已更新')
+    } else {
+      await scenesApi.createFacility({
+        scene_id: sceneId,
+        name: facilityForm.name.trim(),
+        category: facilityForm.category,
+        qty: facilityForm.qty,
+        spec: facilityForm.spec.trim() || null,
+        installed_at: facilityForm.installed_at || null,
+        status: 'normal',
+        remark: facilityForm.remark.trim() || null,
+      })
+      message.success('设施已添加')
+    }
+    facilityFormOpen.value = false
+    await loadFacilities()
+    await loadOverview()
+    if (cur.value?.id === sceneId) await loadSceneDetail(sceneId)
+  } catch (e) {
+    message.error(errMsg(e, '保存设施失败'))
+  } finally {
+    facSubmitting.value = false
+  }
+}
+async function changeFacilityStatus(item: FacilityOut, s: FacilityStatusKey) {
+  try {
+    await scenesApi.updateFacility(item.id, { status: s })
+    message.success(`${item.name} 状态已更新为「${facStatusMeta(s).t}」`)
+    await loadFacilities()
+    await loadOverview()
+    if (cur.value?.id === item.scene_id) await loadSceneDetail(item.scene_id)
+  } catch (e) {
+    message.error(errMsg(e, '更新设施状态失败'))
+  }
+}
+function deleteFacility(item: FacilityOut) {
+  Modal.confirm({
+    title: `删除设施「${item.name}」？`,
+    okText: '删除',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      try {
+        await scenesApi.deleteFacility(item.id)
+        message.success('设施已删除')
+        await loadFacilities()
+        await loadOverview()
+        if (cur.value?.id === item.scene_id) await loadSceneDetail(item.scene_id)
+      } catch (e) {
+        message.error(errMsg(e, '删除设施失败'))
+      }
+    },
+  })
+}
 
 // ── 预约排程 ─────────────────────────────────────────────
-// 日历
 const today = new Date()
-const calYear  = ref(today.getFullYear())
+const calYear = ref(today.getFullYear())
 const calMonth = ref(today.getMonth()) // 0-indexed
-const calSceneId = ref<string | null>(null)
+const calSceneId = ref<number | undefined>()
 
 const calTitle = computed(() => `${calYear.value} 年 ${calMonth.value + 1} 月`)
 const prevMonth = () => { if (calMonth.value === 0) { calYear.value--; calMonth.value = 11 } else calMonth.value-- }
-const nextMonth = () => { if (calMonth.value === 11) { calYear.value++; calMonth.value = 0  } else calMonth.value++ }
+const nextMonth = () => { if (calMonth.value === 11) { calYear.value++; calMonth.value = 0 } else calMonth.value++ }
+
+const calRange = computed(() => {
+  const y = calYear.value, m = calMonth.value
+  const lastDay = new Date(y, m + 1, 0).getDate()
+  const ym = `${y}-${String(m + 1).padStart(2, '0')}`
+  return { from: `${ym}-01`, to: `${ym}-${String(lastDay).padStart(2, '0')}` }
+})
 
 const calDays = computed(() => {
   const y = calYear.value, m = calMonth.value
-  const first = new Date(y, m, 1).getDay() // 0=Sun
+  const first = new Date(y, m, 1).getDay()
   const days = new Date(y, m + 1, 0).getDate()
   const cells: { date: string | null; day: number }[] = []
-  // pad with Mon start
   const pad = (first + 6) % 7
   for (let i = 0; i < pad; i++) cells.push({ date: null, day: 0 })
   for (let d = 1; d <= days; d++) {
@@ -190,64 +516,208 @@ const calDays = computed(() => {
   return cells
 })
 
-const allBookings = computed(() => {
-  const src = calSceneId.value ? SCENES.filter(s => s.id === calSceneId.value) : SCENES
-  return src.flatMap(s => s.bookings.map(b => ({ ...b, sceneName: s.name, sceneColor: TYPE_COLOR[s.type] })))
+const calBookings = ref<BookingOut[]>([])
+const calLoading = ref(false)
+
+async function loadCalendarBookings() {
+  calLoading.value = true
+  try {
+    calBookings.value = await scenesApi.calendarBookings({
+      date_from: calRange.value.from,
+      date_to: calRange.value.to,
+      scene_id: calSceneId.value,
+    })
+  } catch (e) {
+    message.error(errMsg(e, '加载日历预约失败'))
+  } finally {
+    calLoading.value = false
+  }
+}
+
+watch([calYear, calMonth, calSceneId], () => {
+  if (tab.value === 'booking') loadCalendarBookings()
 })
 
-const bookingsOnDay = (date: string) => allBookings.value.filter(b => b.date === date && b.status !== 'cancelled')
+const bookingSceneColor = (b: BookingOut) => typeColor(sceneById.value.get(b.scene_id)?.type)
+const bookingSceneName = (b: BookingOut) => b.scene_name || sceneById.value.get(b.scene_id)?.name || `#${b.scene_id}`
 
-// 冲突检测
-const hasConflict = (sceneId: string, date: string, start: string, end: string, excludeId = '') => {
-  const scene = SCENES.find(s => s.id === sceneId)
-  if (!scene) return false
-  return scene.bookings.some(b =>
-    b.id !== excludeId &&
-    b.date === date &&
-    b.status !== 'cancelled' &&
-    !(end <= b.timeStart || start >= b.timeEnd)
-  )
+const bookingsOnDay = (date: string) =>
+  calBookings.value.filter((b) => b.booking_date === date && b.status !== 'cancelled')
+
+const selectedDate = ref<string | null>(null)
+const selectedDayBookings = computed(() => (selectedDate.value ? bookingsOnDay(selectedDate.value) : []))
+const isToday = (date: string) => date === todayStr()
+
+// 列表视图 & 统计
+const bkView = ref<'cal' | 'list'>('cal')
+const bkFilter = reactive({ sceneId: undefined as number | undefined, status: '全部', date: '' })
+const bkLoading = ref(false)
+const bkList = ref<BookingOut[]>([])
+const bkTotal = ref(0)
+const bkPage = ref(1)
+const bkPageSize = 12
+const bkSummary = reactive({ total: 0, confirmed: 0, pending: 0, cancelled: 0 })
+
+async function loadBookingSummary() {
+  try {
+    const res = await scenesApi.listBookings({ size: 200 })
+    const items = res.items ?? []
+    bkSummary.total = res.total ?? items.length
+    bkSummary.confirmed = items.filter((b) => b.status === 'confirmed').length
+    bkSummary.pending = items.filter((b) => b.status === 'pending').length
+    bkSummary.cancelled = items.filter((b) => b.status === 'cancelled').length
+  } catch { /* ignore */ }
 }
 
-// 选中日期
-const selectedDate = ref<string | null>(null)
-const selectedDayBookings = computed(() => selectedDate.value ? bookingsOnDay(selectedDate.value) : [])
-const isToday = (date: string) => date === `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
+async function loadBookingList() {
+  bkLoading.value = true
+  try {
+    const res = await scenesApi.listBookings({
+      scene_id: bkFilter.sceneId,
+      status: bkFilter.status !== '全部' ? BOOK_STATUS_KEY_BY_LABEL[bkFilter.status] : undefined,
+      date_from: bkFilter.date || undefined,
+      date_to: bkFilter.date || undefined,
+      page: bkPage.value,
+      size: bkPageSize,
+    })
+    bkList.value = res.items ?? []
+    bkTotal.value = res.total ?? 0
+  } catch (e) {
+    message.error(errMsg(e, '加载预约列表失败'))
+  } finally {
+    bkLoading.value = false
+  }
+}
 
-// 新建预约
+watch([() => bkFilter.sceneId, () => bkFilter.status, () => bkFilter.date], () => {
+  bkPage.value = 1
+  if (tab.value === 'booking') loadBookingList()
+})
+
+// 新建预约 & 服务端冲突检测
 const bookingFormOpen = ref(false)
-const bookingForm = reactive({ sceneId: '', date: '', timeStart: '', timeEnd: '', team: '', purpose: '' })
-const bookingConflict = computed(() =>
-  bookingForm.sceneId && bookingForm.date && bookingForm.timeStart && bookingForm.timeEnd
-    ? hasConflict(bookingForm.sceneId, bookingForm.date, bookingForm.timeStart, bookingForm.timeEnd)
-    : false
+const bookingSubmitting = ref(false)
+const bookingConflict = ref(false)
+const bookingConflictMsg = ref('')
+const bookingForm = reactive({
+  sceneId: undefined as number | undefined,
+  date: '',
+  timeStart: '',
+  timeEnd: '',
+  team: '',
+  purpose: '',
+})
+
+let checkTimer = 0
+watch(
+  () => [bookingForm.sceneId, bookingForm.date, bookingForm.timeStart, bookingForm.timeEnd] as const,
+  ([sid, date, start, end]) => {
+    clearTimeout(checkTimer)
+    bookingConflict.value = false
+    bookingConflictMsg.value = ''
+    if (!sid || !date || !start || !end || end <= start) return
+    checkTimer = window.setTimeout(async () => {
+      try {
+        const res = await scenesApi.checkBooking({
+          scene_id: sid,
+          booking_date: date,
+          time_start: start,
+          time_end: end,
+          team: bookingForm.team || '检查',
+          purpose: bookingForm.purpose || null,
+        })
+        const has = Boolean(res.conflict ?? res.has_conflict ?? (Array.isArray(res.conflicts) && res.conflicts.length > 0))
+        bookingConflict.value = has
+        bookingConflictMsg.value = res.message || '所选场景在该时段已有预约，请调整时间或更换场景。'
+      } catch { /* ignore check error */ }
+    }, 250)
+  }
 )
+
 const openNewBooking = (date?: string) => {
-  Object.assign(bookingForm, { sceneId: calSceneId.value ?? '', date: date ?? '', timeStart: '', timeEnd: '', team: '', purpose: '' })
+  bookingConflict.value = false
+  Object.assign(bookingForm, {
+    sceneId: calSceneId.value,
+    date: date ?? '',
+    timeStart: '',
+    timeEnd: '',
+    team: '',
+    purpose: '',
+  })
   bookingFormOpen.value = true
 }
-const submitBooking = () => {
-  if (!bookingForm.sceneId || !bookingForm.date || !bookingForm.timeStart || !bookingForm.timeEnd) { message.warning('请完整选择场景、日期和时间段'); return }
+
+async function submitBooking() {
+  if (!bookingForm.sceneId || !bookingForm.date || !bookingForm.timeStart || !bookingForm.timeEnd) {
+    message.warning('请完整选择场景、日期和时间段'); return
+  }
+  if (!bookingForm.team.trim()) { message.warning('请输入使用单位'); return }
   if (bookingForm.timeEnd <= bookingForm.timeStart) { message.warning('结束时间需晚于开始时间'); return }
   if (bookingConflict.value) { message.error('该时段已有预约，存在冲突，请调整时间'); return }
-  bookingFormOpen.value = false
-  message.success('预约已提交，等待确认（演示）')
+  bookingSubmitting.value = true
+  try {
+    await scenesApi.createBooking({
+      scene_id: bookingForm.sceneId,
+      booking_date: bookingForm.date,
+      time_start: bookingForm.timeStart,
+      time_end: bookingForm.timeEnd,
+      team: bookingForm.team.trim(),
+      purpose: bookingForm.purpose.trim() || null,
+    })
+    bookingFormOpen.value = false
+    message.success('预约已提交，等待确认')
+    await Promise.all([loadCalendarBookings(), loadBookingList(), loadBookingSummary(), loadOverview()])
+    if (cur.value?.id === bookingForm.sceneId) await loadSceneDetail(bookingForm.sceneId)
+  } catch (e) {
+    message.error(errMsg(e, '提交预约失败'))
+  } finally {
+    bookingSubmitting.value = false
+  }
 }
 
-// 列表视图
-const bkView = ref<'cal' | 'list'>('cal')
-const bkFilter = reactive({ sceneName: '', status: '全部', date: '' })
-const bkList = computed(() =>
-  SCENES.flatMap(s => s.bookings.map(b => ({ ...b, sceneName: s.name, sceneColor: TYPE_COLOR[s.type] })))
-    .filter(b =>
-      (!bkFilter.sceneName || b.sceneName === bkFilter.sceneName) &&
-      (bkFilter.status === '全部' || BOOK_STATUS[b.status].t === bkFilter.status) &&
-      (!bkFilter.date || b.date === bkFilter.date)
-    )
-    .sort((a, b) => (a.date + a.timeStart) < (b.date + b.timeStart) ? -1 : 1)
-)
-const approveBooking = (b: any) => message.success(`已确认「${b.sceneName}」${b.date} 的预约（演示）`)
-const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`)
+async function approveBooking(b: BookingOut) {
+  try {
+    await scenesApi.confirmBooking(b.id)
+    message.success(`已确认「${bookingSceneName(b)}」${b.booking_date} 的预约`)
+    await Promise.all([loadCalendarBookings(), loadBookingList(), loadBookingSummary(), loadOverview()])
+  } catch (e) {
+    message.error(errMsg(e, '确认预约失败'))
+  }
+}
+
+function cancelBooking(b: BookingOut) {
+  Modal.confirm({
+    title: `取消「${bookingSceneName(b)}」${b.booking_date} 的预约？`,
+    okText: '确认取消',
+    okType: 'danger',
+    cancelText: '返回',
+    async onOk() {
+      try {
+        await scenesApi.cancelBooking(b.id)
+        message.success('已取消预约')
+        await Promise.all([loadCalendarBookings(), loadBookingList(), loadBookingSummary(), loadOverview()])
+      } catch (e) {
+        message.error(errMsg(e, '取消预约失败'))
+      }
+    },
+  })
+}
+
+watch(tab, (t) => {
+  if (t === 'overview') loadOverview()
+  else if (t === 'facility') loadFacilities()
+  else if (t === 'booking') {
+    loadCalendarBookings()
+    loadBookingList()
+    loadBookingSummary()
+  }
+})
+
+onMounted(async () => {
+  await loadOptions()
+  await loadScenes()
+  await loadOverview()
+})
 </script>
 
 <template>
@@ -279,15 +749,16 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
             <div class="ov-typelist">
               <div v-for="x in typeStats" :key="x.t" class="ov-typerow" :style="{ '--c': x.c }">
                 <div class="ov-typerow-label"><i :style="{ background: x.c }" />{{ x.t }}</div>
-                <div class="ov-typerow-bar"><div class="fill" :style="{ width: (x.n / SCENES.length * 100) + '%' }" /></div>
+                <div class="ov-typerow-bar"><div class="fill" :style="{ width: (allScenes.length ? (x.n / allScenes.length * 100) : 0) + '%' }" /></div>
                 <div class="ov-typerow-val">{{ x.n }}个 · {{ x.area.toLocaleString() }}m²</div>
               </div>
+              <div v-if="!typeStats.length" class="bz-empty">暂无场景数据</div>
             </div>
             <div class="pp-panel-h" style="margin-top:auto;padding-top:10px;border-top:1px solid var(--line)"><h3>生命周期分布</h3><a class="r" style="font-size:12px;cursor:pointer" @click="tab='lib'">查看全部 →</a></div>
             <div class="ov-stages">
-              <button v-for="st in LC_FLOW" :key="st" type="button" class="ov-stage" :style="{ '--c': SCENE_STATUS[st].c }" @click="tab='lib'; f.status = st">
-                <small>{{ SCENE_STATUS[st].t }}</small>
-                <b>{{ SCENES.filter(x => x.status === st).length }}<em>个</em></b>
+              <button v-for="st in LC_FLOW" :key="st" type="button" class="ov-stage" :style="{ '--c': statusMeta(st).c }" @click="tab='lib'; f.status = statusMeta(st).t">
+                <small>{{ statusMeta(st).t }}</small>
+                <b>{{ statusCount(st) }}<em>个</em></b>
               </button>
             </div>
           </div>
@@ -300,9 +771,9 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
               <a class="r" style="font-size:12px;cursor:pointer" @click="tab='facility'">进入管理 →</a>
             </div>
             <div v-if="damagedFacilities.length" class="ov-alerts">
-              <div v-for="f in damagedFacilities" :key="f.id" class="ov-alert" :class="f.status==='damaged'?'bad':'warn'">
+              <div v-for="item in damagedFacilities" :key="item.id" class="ov-alert" :class="item.status==='damaged'?'bad':'warn'">
                 <ExclamationCircleOutlined style="flex:none;margin-top:2px" />
-                <div><b>{{ f.scene }} · {{ f.name }}</b><span>{{ FACILITY_STATUS[f.status].t }}{{ f.remark ? ' — '+f.remark : '' }}</span></div>
+                <div><b>{{ item.scene_name || sceneById.get(item.scene_id)?.name || `#${item.scene_id}` }} · {{ item.name }}</b><span>{{ facStatusMeta(item.status).t }}{{ item.remark ? ' — '+item.remark : '' }}</span></div>
               </div>
             </div>
             <div v-else class="ov-empty"><CheckCircleOutlined style="color:#45E3A8;font-size:20px" /><span>所有设施状态正常</span></div>
@@ -312,14 +783,14 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
           <div class="pp-panel ov-col">
             <div class="pp-panel-h"><h3>近期预约</h3><a class="r" style="font-size:12px;cursor:pointer" @click="tab='booking'">查看全部 →</a></div>
             <div class="ov-bks">
-              <div v-for="b in allUpcomingBookings.slice(0,6)" :key="b.id" class="ov-bk" :style="{ '--c': BOOK_STATUS[b.status].c }">
-                <div class="ov-bk-date"><b>{{ b.date.slice(8) }}</b><small>{{ +b.date.slice(5,7) }}月</small></div>
+              <div v-for="b in overviewBookings.slice(0,6)" :key="b.id" class="ov-bk" :style="{ '--c': bookStatusMeta(b.status).c }">
+                <div class="ov-bk-date"><b>{{ b.booking_date.slice(8) }}</b><small>{{ +b.booking_date.slice(5,7) }}月</small></div>
                 <div class="ov-bk-main">
-                  <div class="ov-bk-t"><b>{{ b.purpose }}</b><em>{{ BOOK_STATUS[b.status].t }}</em></div>
-                  <small class="muted"><span class="mono">{{ b.timeStart }}–{{ b.timeEnd }}</span> · {{ b.sceneName }}</small>
+                  <div class="ov-bk-t"><b>{{ b.purpose || b.team }}</b><em>{{ bookStatusMeta(b.status).t }}</em></div>
+                  <small class="muted"><span class="mono">{{ b.time_start }}–{{ b.time_end }}</span> · {{ bookingSceneName(b) }}</small>
                 </div>
               </div>
-              <div v-if="!allUpcomingBookings.length" class="bz-empty">暂无预约记录</div>
+              <div v-if="!overviewBookings.length" class="bz-empty">暂无预约记录</div>
             </div>
           </div>
 
@@ -333,7 +804,7 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
         <div class="pp-panel sc-list">
           <!-- 标题行 -->
           <div class="sc-list-hd">
-            <span class="sc-list-title">场景<em>{{ list.length }}/{{ SCENES.length }}</em></span>
+            <span class="sc-list-title">场景<em>{{ list.length }}/{{ allScenes.length }}</em></span>
             <a-button type="primary" size="small" @click="openAddScene"><PlusOutlined />新建</a-button>
           </div>
           <!-- 搜索 -->
@@ -346,7 +817,7 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
           <div class="sc-filter-group">
             <span class="sc-filter-label">类型</span>
             <div class="sc-tags">
-              <button v-for="t in ['全部',...SCENE_TYPES]" :key="t" type="button" :class="{ on: f.type===t }" @click="f.type=t">{{ t }}</button>
+              <button v-for="t in ['全部',...sceneTypes]" :key="t" type="button" :class="{ on: f.type===t }" @click="f.type=t">{{ t }}</button>
             </div>
           </div>
           <!-- 状态筛选 -->
@@ -358,37 +829,39 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
           </div>
           <!-- 场景列表 -->
           <div class="sc-items">
-            <button v-for="s in list" :key="s.id" type="button" class="sc-item" :class="{ on: cur.id===s.id }" :style="{ '--c': TYPE_COLOR[s.type] }" @click="cur=s; detailTab='base'">
-              <span class="sc-mini"><ScenePlan :items="s.plan" :labels="false" :anim="false" :dim="['planning','building'].includes(s.status)" /></span>
-              <span class="sc-item-b">
-                <span class="sc-item-t"><b>{{ s.name }}</b><a-badge :status="SCENE_STATUS[s.status].b" :text="SCENE_STATUS[s.status].t" /></span>
-                <small><i :style="{ background: TYPE_COLOR[s.type] }" />{{ s.type }} · {{ s.area }} m² · {{ s.location }}</small>
-              </span>
-            </button>
-            <div v-if="!list.length" class="sc-empty">暂无匹配场景</div>
+            <a-spin :spinning="scenesLoading">
+              <button v-for="s in list" :key="s.id" type="button" class="sc-item" :class="{ on: cur?.id===s.id }" :style="{ '--c': typeColor(s.type) }" @click="cur=s; detailTab='base'">
+                <span class="sc-mini"><ScenePlan :items="planOf(s)" :labels="false" :anim="false" :dim="['planning','building'].includes(s.status)" /></span>
+                <span class="sc-item-b">
+                  <span class="sc-item-t"><b>{{ s.name }}</b><a-badge :status="statusMeta(s.status).b" :text="statusMeta(s.status).t" /></span>
+                  <small><i :style="{ background: typeColor(s.type) }" />{{ s.type }} · {{ s.area ?? 0 }} m² · {{ s.location || '—' }}</small>
+                </span>
+              </button>
+              <div v-if="!list.length && !scenesLoading" class="sc-empty">暂无匹配场景</div>
+            </a-spin>
           </div>
         </div>
 
-        <div class="sc-detail">
-          <div class="pp-panel sc-hd" :style="{ '--c': TYPE_COLOR[cur.type] }">
+        <div v-if="cur" class="sc-detail">
+          <div class="pp-panel sc-hd" :style="{ '--c': typeColor(cur.type) }">
             <div class="sc-hd-top">
               <div class="sc-hd-info">
-                <div class="mono muted" style="font-size:12px">{{ cur.id }} · {{ cur.location }}</div>
+                <div class="mono muted" style="font-size:12px">{{ cur.code }} · {{ cur.location || '未填写位置' }}</div>
                 <h3>{{ cur.name }}</h3>
                 <div class="sc-hd-tags">
-                  <a-tag :style="{ color: TYPE_COLOR[cur.type], borderColor: TYPE_COLOR[cur.type]+'55', background: TYPE_COLOR[cur.type]+'15' }">{{ cur.type }}</a-tag>
-                  <a-badge :status="SCENE_STATUS[cur.status].b" :text="SCENE_STATUS[cur.status].t" />
-                  <a-tag v-for="t in cur.tags" :key="t" style="font-size:11px">{{ t }}</a-tag>
+                  <a-tag :style="{ color: typeColor(cur.type), borderColor: typeColor(cur.type)+'55', background: typeColor(cur.type)+'15' }">{{ cur.type }}</a-tag>
+                  <a-badge :status="statusMeta(cur.status).b" :text="statusMeta(cur.status).t" />
+                  <a-tag v-for="t in (cur.tags ?? [])" :key="t" style="font-size:11px">{{ t }}</a-tag>
                 </div>
-                <p class="muted" style="margin:8px 0 0;font-size:13px">{{ cur.desc }}</p>
+                <p class="muted" style="margin:8px 0 0;font-size:13px">{{ cur.description || '暂无场景描述' }}</p>
               </div>
               <div class="sc-hd-meta">
-                <div><small>面积</small><b>{{ cur.area }} m²</b></div>
-                <div><small>同时容纳</small><b>{{ cur.capacity }} 台</b></div>
-                <div><small>开放时间</small><b>{{ cur.open }}</b></div>
+                <div><small>面积</small><b>{{ cur.area ?? 0 }} m²</b></div>
+                <div><small>同时容纳</small><b>{{ cur.capacity ?? 0 }} 台</b></div>
+                <div><small>开放时间</small><b>{{ cur.open_hours || '—' }}</b></div>
                 <div><small>负责人</small><b>{{ cur.owner || '—' }}</b></div>
-                <div><small>难度等级</small><b><a-rate :value="cur.difficulty" disabled style="font-size:11px;color:#FFC15C" /></b></div>
-                <div><small>创建日期</small><b class="mono">{{ cur.createdAt }}</b></div>
+                <div><small>难度等级</small><b><a-rate :value="cur.difficulty ?? 0" disabled style="font-size:11px;color:#FFC15C" /></b></div>
+                <div><small>创建日期</small><b class="mono">{{ fmtDate(cur.created_at) }}</b></div>
               </div>
             </div>
             <div class="sc-hd-actions">
@@ -400,13 +873,15 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
                   <a-menu>
                     <a-menu-item-group title="切换状态">
                       <a-menu-item v-for="st in LC_FLOW" :key="st" :disabled="st===cur.status" @click="openChangeStatus(st)">
-                        <a-badge :color="SCENE_STATUS[st].c" :text="SCENE_STATUS[st].t" />
+                        <a-badge :color="statusMeta(st).c" :text="statusMeta(st).t" />
                         <CheckCircleOutlined v-if="st===cur.status" style="margin-left:6px;color:#52c41a" />
                       </a-menu-item>
                     </a-menu-item-group>
                     <a-menu-divider />
-                    <a-menu-item @click="tab='facility'; fScene=cur">管理设施</a-menu-item>
+                    <a-menu-item @click="tab='facility'; fSceneId=cur.id">管理设施</a-menu-item>
                     <a-menu-item @click="tab='booking'; calSceneId=cur.id">查看预约</a-menu-item>
+                    <a-menu-divider />
+                    <a-menu-item danger @click="deleteScene(cur)">删除场景</a-menu-item>
                   </a-menu>
                 </template>
                 <a-button size="small"><SettingOutlined />状态管理<DownOutlined /></a-button>
@@ -429,29 +904,31 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
                     <span v-for="l in PLAN_LEGEND" :key="l.k"><i :style="{ background: l.c }" />{{ l.t }}</span>
                   </div>
                 </div>
-                <div class="sc-plan-b"><ScenePlan :key="cur.id" :items="cur.plan" :dim="['planning','building'].includes(cur.status)" /></div>
+                <div class="sc-plan-b"><ScenePlan :key="cur.id + '-' + curPlan.length" :items="curPlan" :dim="['planning','building'].includes(cur.status)" /></div>
               </div>
               <div class="sc-base-right">
-                <div class="sc-sub-h">设施概况<a style="margin-left:auto;font-size:12px;font-weight:400;cursor:pointer" @click="tab='facility'; fScene=cur">进入设施管理 →</a></div>
-                <div class="lg-rows">
-                  <div v-for="f in cur.facilities.slice(0,6)" :key="f.id" class="lg-row">
-                    <b class="lg-col-name">{{ f.name }}</b>
-                    <span class="muted" style="font-size:12px;flex:none">{{ f.category }}</span>
-                    <span class="mono muted" style="font-size:12px;flex:none">×{{ f.qty }}</span>
-                    <span :style="{ color: FACILITY_STATUS[f.status].c, fontSize:'12px', flex:'none' }">{{ FACILITY_STATUS[f.status].t }}</span>
+                <div class="sc-sub-h">设施概况<a style="margin-left:auto;font-size:12px;font-weight:400;cursor:pointer" @click="tab='facility'; fSceneId=cur.id">进入设施管理 →</a></div>
+                <a-spin :spinning="detailLoading">
+                  <div class="lg-rows">
+                    <div v-for="item in curFacilities.slice(0,6)" :key="item.id" class="lg-row">
+                      <b class="lg-col-name">{{ item.name }}</b>
+                      <span class="muted" style="font-size:12px;flex:none">{{ item.category }}</span>
+                      <span class="mono muted" style="font-size:12px;flex:none">×{{ item.qty }}</span>
+                      <span :style="{ color: facStatusMeta(item.status).c, fontSize:'12px', flex:'none' }">{{ facStatusMeta(item.status).t }}</span>
+                    </div>
+                    <div v-if="!curFacilities.length" class="bz-empty" style="padding:12px">暂无设施记录</div>
                   </div>
-                  <div v-if="!cur.facilities.length" class="bz-empty" style="padding:12px">暂无设施记录</div>
-                </div>
+                </a-spin>
 
                 <div class="sc-sub-h" style="margin-top:16px">近期预约<a style="margin-left:auto;font-size:12px;font-weight:400;cursor:pointer" @click="tab='booking'; calSceneId=cur.id">进入排程 →</a></div>
                 <div class="lg-rows">
-                  <div v-for="b in cur.bookings.slice(0,4)" :key="b.id" class="lg-row">
-                    <span class="mono muted lg-col-date">{{ b.date.slice(5) }}</span>
-                    <span class="mono lg-col-time">{{ b.timeStart }}–{{ b.timeEnd }}</span>
-                    <b class="lg-col-purpose">{{ b.purpose }}</b>
-                    <em :style="{ color: BOOK_STATUS[b.status].c, fontSize:'12px', fontStyle:'normal', flex:'none' }">{{ BOOK_STATUS[b.status].t }}</em>
+                  <div v-for="b in curBookings.slice(0,4)" :key="b.id" class="lg-row">
+                    <span class="mono muted lg-col-date">{{ b.booking_date.slice(5) }}</span>
+                    <span class="mono lg-col-time">{{ b.time_start }}–{{ b.time_end }}</span>
+                    <b class="lg-col-purpose">{{ b.purpose || b.team }}</b>
+                    <em :style="{ color: bookStatusMeta(b.status).c, fontSize:'12px', fontStyle:'normal', flex:'none' }">{{ bookStatusMeta(b.status).t }}</em>
                   </div>
-                  <div v-if="!cur.bookings.length" class="bz-empty" style="padding:12px">暂无预约记录</div>
+                  <div v-if="!curBookings.length" class="bz-empty" style="padding:12px">暂无预约记录</div>
                 </div>
               </div>
             </div>
@@ -463,38 +940,43 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
                   :class="{ done: LC_FLOW.indexOf(cur.status)>i, active: cur.status===s }">
                   <div class="lc-dot"><span>{{ i+1 }}</span></div>
                   <div v-if="i<LC_FLOW.length-1" class="lc-conn" />
-                  <div class="lc-label">{{ SCENE_STATUS[s].t }}</div>
+                  <div class="lc-label">{{ statusMeta(s).t }}</div>
                 </div>
               </div>
               <div class="sc-sub-h" style="margin-top:20px">状态变更记录</div>
               <a-timeline style="margin-top:14px;padding:0 4px">
-                <a-timeline-item v-for="r in [...cur.lifecycle].reverse()" :key="r.date+r.status" :color="SCENE_STATUS[r.status].c">
+                <a-timeline-item v-for="r in [...(curDetail?.lifecycle ?? [])].reverse()" :key="r.id" :color="statusMeta(r.status).c">
                   <div class="lc-rec">
                     <div class="lc-rec-head">
-                      <span class="lc-rec-status" :style="{ color: SCENE_STATUS[r.status].c }">{{ SCENE_STATUS[r.status].t }}</span>
-                      <span class="mono muted" style="font-size:12px">{{ r.date }}</span>
-                      <span class="muted" style="font-size:12px">{{ r.operator }}</span>
+                      <span class="lc-rec-status" :style="{ color: statusMeta(r.status).c }">{{ statusMeta(r.status).t }}</span>
+                      <span class="mono muted" style="font-size:12px">{{ fmtDate(r.created_at) }}</span>
+                      <span class="muted" style="font-size:12px">{{ r.operator_name || '-' }}</span>
                     </div>
                     <p v-if="r.remark" class="lc-rec-remark">{{ r.remark }}</p>
                   </div>
                 </a-timeline-item>
               </a-timeline>
+              <div v-if="!(curDetail?.lifecycle?.length)" class="bz-empty">暂无状态变更记录</div>
             </div>
 
             <!-- 设施清单 -->
             <div v-else-if="detailTab==='facility'" class="sc-tab-pane">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-                <span class="muted" style="font-size:13px">共 {{ cur.facilities.length }} 项设施</span>
-                <a-button size="small" @click="tab='facility'; fScene=cur">进入设施管理</a-button>
+                <span class="muted" style="font-size:13px">共 {{ curFacilities.length }} 项设施</span>
+                <a-button size="small" @click="tab='facility'; fSceneId=cur.id">进入设施管理</a-button>
               </div>
-              <a-table :data-source="cur.facilities" row-key="id" size="small" :pagination="false"
-                :columns="[{title:'名称',dataIndex:'name',ellipsis:true},{title:'分类',dataIndex:'category',width:90},{title:'数量',dataIndex:'qty',width:60,align:'right'},{title:'规格',dataIndex:'spec',ellipsis:true},{title:'安装日期',dataIndex:'installedAt',width:100},{title:'状态',key:'status',width:80}]">
+              <a-table :data-source="curFacilities" :loading="detailLoading" row-key="id" size="small" :pagination="false"
+                :columns="[{title:'名称',dataIndex:'name',ellipsis:true},{title:'分类',dataIndex:'category',width:90},{title:'数量',dataIndex:'qty',width:60,align:'right'},{title:'规格',dataIndex:'spec',ellipsis:true},{title:'安装日期',key:'installed_at',width:100},{title:'状态',key:'status',width:80}]">
                 <template #bodyCell="{ column, record }">
-                  <template v-if="column.key==='status'"><span :style="{ color: FACILITY_STATUS[record.status].c }">{{ FACILITY_STATUS[record.status].t }}</span></template>
+                  <template v-if="column.key==='installed_at'"><span class="mono">{{ fmtDate(record.installed_at) }}</span></template>
+                  <template v-else-if="column.key==='status'"><span :style="{ color: facStatusMeta(record.status).c }">{{ facStatusMeta(record.status).t }}</span></template>
                 </template>
               </a-table>
             </div>
           </div>
+        </div>
+        <div v-else class="pp-panel bz-empty" style="display:flex;align-items:center;justify-content:center">
+          暂无场景，请点击左上角「新建」创建训练场景
         </div>
       </div>
     </template>
@@ -505,15 +987,15 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
       <div class="pp-head">
         <div>
           <h2>设施管理</h2>
-          <p>管理各场景内的固定设施档案与状态，共 {{ fScene.facilities.length }} 项设施，在线 {{ fScene.facilities.filter(f=>f.status==='normal').length }} 台正常</p>
+          <p>管理各场景内的固定设施档案与状态，共 {{ facTotal }} 项设施</p>
         </div>
         <div class="r" style="display:flex;align-items:center;gap:10px">
-          <a-select :value="fScene.id" style="width:180px"
-            :options="SCENES.map(s=>({value:s.id,label:s.name}))"
+          <a-select :value="fSceneId" allow-clear placeholder="全部场景" style="width:180px"
+            :options="allScenes.map(s=>({value:s.id,label:s.name}))"
             @change="setFScene">
             <template #option="{ label, value: sid }">
               <div style="display:flex;align-items:center;gap:8px">
-                <i :style="{ width:'7px',height:'7px',borderRadius:'1px',background:TYPE_COLOR[SCENES.find(s=>s.id===sid)?.type??'综合'],display:'inline-block' }" />{{ label }}
+                <i :style="{ width:'7px',height:'7px',borderRadius:'1px',background:typeColor(sceneById.get(sid)?.type),display:'inline-block' }" />{{ label }}
               </div>
             </template>
           </a-select>
@@ -522,13 +1004,13 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
       </div>
 
       <div class="pp-panel fac-page">
-        <!-- 场景信息条（仅标识，无统计） -->
-        <div class="fac-scene-bar">
+        <!-- 场景信息条 -->
+        <div v-if="fScene" class="fac-scene-bar">
           <div class="fac-scene-info">
-            <span class="mono muted" style="font-size:12px">{{ fScene.id }}</span>
+            <span class="mono muted" style="font-size:12px">{{ fScene.code }}</span>
             <b style="font-size:15px;margin-left:10px;color:var(--title)">{{ fScene.name }}</b>
-            <a-tag :style="{ marginLeft:'10px', color:TYPE_COLOR[fScene.type], borderColor:TYPE_COLOR[fScene.type]+'55', background:TYPE_COLOR[fScene.type]+'15', fontSize:'12px' }">{{ fScene.type }}</a-tag>
-            <a-badge :status="SCENE_STATUS[fScene.status].b" :text="SCENE_STATUS[fScene.status].t" style="margin-left:10px" />
+            <a-tag :style="{ marginLeft:'10px', color:typeColor(fScene.type), borderColor:typeColor(fScene.type)+'55', background:typeColor(fScene.type)+'15', fontSize:'12px' }">{{ fScene.type }}</a-tag>
+            <a-badge :status="statusMeta(fScene.status).b" :text="statusMeta(fScene.status).t" style="margin-left:10px" />
           </div>
         </div>
 
@@ -538,11 +1020,11 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
             <template #prefix><SearchOutlined class="muted" /></template>
           </a-input>
           <a-select v-model:value="fFilter.category" size="small" style="width:130px"
-            :options="['全部',...FACILITY_CATEGORIES].map(v=>({value:v,label:v}))" placeholder="设施分类" />
+            :options="['全部',...facilityCats].map(v=>({value:v,label:v}))" placeholder="设施分类" />
           <a-select v-model:value="fFilter.status" size="small" style="width:110px"
             :options="['全部','正常','损坏','维修中','已报废'].map(v=>({value:v,label:v}))" placeholder="状态" />
           <a-button size="small" @click="Object.assign(fFilter,{category:'全部',status:'全部',kw:''})">重置</a-button>
-          <span class="fac-total">共 {{ facilityList.length }} 项</span>
+          <span class="fac-total">共 {{ facTotal }} 项</span>
         </div>
 
         <!-- 表头 -->
@@ -560,46 +1042,48 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
 
         <!-- 数据行 -->
         <div class="fac-rows">
-          <div v-for="record in facilityPageList" :key="record.id" class="fac-row">
-            <span class="fac-col-id mono muted" style="font-size:12px">{{ record.id }}</span>
-            <span class="fac-col-name"><b>{{ record.name }}</b></span>
-            <span class="fac-col-cat">{{ record.category }}</span>
-            <span class="fac-col-qty muted">{{ record.qty }}</span>
-            <span class="fac-col-spec muted" style="font-size:12.5px">{{ record.spec }}</span>
-            <span class="fac-col-date mono muted" style="font-size:12px">{{ record.installedAt }}</span>
-            <span class="fac-col-status">
-              <a-dropdown trigger="click">
-                <span :style="{ color:FACILITY_STATUS[record.status].c, cursor:'pointer', fontSize:'13px' }">
-                  {{ FACILITY_STATUS[record.status].t }} <span style="font-size:10px;opacity:.7">▾</span>
-                </span>
-                <template #overlay>
-                  <a-menu>
-                    <a-menu-item v-for="(meta,key) in FACILITY_STATUS" :key="key" :disabled="key===record.status" @click="changeStatus(record, key as string)">
-                      <span :style="{ color:meta.c }">{{ meta.t }}</span>
-                    </a-menu-item>
-                  </a-menu>
-                </template>
-              </a-dropdown>
-            </span>
-            <span class="fac-col-remark muted" style="font-size:12.5px">{{ record.remark || '—' }}</span>
-            <span class="fac-col-ops bz-ops">
-              <a @click="openEditFacility(record)">编辑</a>
-              <a class="d" @click="message.warning('删除功能演示中')">删除</a>
-            </span>
-          </div>
-          <div v-if="!facilityList.length" class="fac-empty">该场景暂无设施记录</div>
+          <a-spin :spinning="facLoading">
+            <div v-for="record in facilityList" :key="record.id" class="fac-row">
+              <span class="fac-col-id mono muted" style="font-size:12px">{{ record.code }}</span>
+              <span class="fac-col-name"><b>{{ record.name }}</b></span>
+              <span class="fac-col-cat">{{ record.category }}</span>
+              <span class="fac-col-qty muted">{{ record.qty }}</span>
+              <span class="fac-col-spec muted" style="font-size:12.5px">{{ record.spec || '—' }}</span>
+              <span class="fac-col-date mono muted" style="font-size:12px">{{ fmtDate(record.installed_at) }}</span>
+              <span class="fac-col-status">
+                <a-dropdown trigger="click">
+                  <span :style="{ color:facStatusMeta(record.status).c, cursor:'pointer', fontSize:'13px' }">
+                    {{ facStatusMeta(record.status).t }} <span style="font-size:10px;opacity:.7">▾</span>
+                  </span>
+                  <template #overlay>
+                    <a-menu>
+                      <a-menu-item v-for="(meta,key) in FACILITY_STATUS" :key="key" :disabled="key===record.status" @click="changeFacilityStatus(record, key as FacilityStatusKey)">
+                        <span :style="{ color:meta.c }">{{ meta.t }}</span>
+                      </a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
+              </span>
+              <span class="fac-col-remark muted" style="font-size:12.5px">{{ record.remark || '—' }}</span>
+              <span class="fac-col-ops bz-ops">
+                <a @click="openEditFacility(record)">编辑</a>
+                <a class="d" @click="deleteFacility(record)">删除</a>
+              </span>
+            </div>
+            <div v-if="!facilityList.length && !facLoading" class="fac-empty">暂无设施记录</div>
+          </a-spin>
         </div>
 
         <!-- 分页 -->
         <div class="fac-footer">
-          <span class="muted" style="font-size:12px">共 {{ facilityList.length }} 项</span>
+          <span class="muted" style="font-size:12px">共 {{ facTotal }} 项</span>
           <a-pagination
             v-model:current="facPage"
-            :total="facilityList.length"
+            :total="facTotal"
             :page-size="facPageSize"
             :show-size-changer="false"
             size="small"
-            :show-quick-jumper="facilityList.length > facPageSize * 3"
+            :show-quick-jumper="facTotal > facPageSize * 3"
           />
         </div>
       </div>
@@ -622,10 +1106,10 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
       <!-- 统计条 -->
       <div class="bk-kpis">
         <div v-for="item in [
-          { l:'全部预约', v:SCENES.flatMap(s=>s.bookings).length,                              c:'#2ED3E6' },
-          { l:'已确认',   v:SCENES.flatMap(s=>s.bookings).filter(b=>b.status==='confirmed').length, c:'#45E3A8' },
-          { l:'待审核',   v:SCENES.flatMap(s=>s.bookings).filter(b=>b.status==='pending').length,   c:'#FFC15C' },
-          { l:'已取消',   v:SCENES.flatMap(s=>s.bookings).filter(b=>b.status==='cancelled').length, c:'#8EA6BE' },
+          { l:'全部预约', v:bkSummary.total,     c:'#2ED3E6' },
+          { l:'已确认',   v:bkSummary.confirmed, c:'#45E3A8' },
+          { l:'待审核',   v:bkSummary.pending,   c:'#FFC15C' },
+          { l:'已取消',   v:bkSummary.cancelled, c:'#8EA6BE' },
         ]" :key="item.l" class="bk-kpi" :style="{ '--c':item.c }">
           <small>{{ item.l }}</small><b :style="{ color:item.c }">{{ item.v }}</b>
         </div>
@@ -642,34 +1126,36 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
               <a-button type="text" size="small" @click="nextMonth"><RightOutlined /></a-button>
               <div style="flex:1" />
               <a-select :value="calSceneId" allow-clear placeholder="全部场景" style="width:150px"
-                :options="SCENES.map(s=>({value:s.id,label:s.name}))"
-                @change="(v:any)=>calSceneId=v??null" />
+                :options="allScenes.map(s=>({value:s.id,label:s.name}))"
+                @change="(v:any)=>calSceneId=v??undefined" />
             </div>
             <!-- 星期头 -->
             <div class="bk-cal-dow">
               <span v-for="d in ['一','二','三','四','五','六','日']" :key="d">{{ d }}</span>
             </div>
             <!-- 日期格 -->
-            <div class="bk-cal-grid">
-              <div v-for="(cell,i) in calDays" :key="i"
-                class="bk-cell"
-                :class="{ empty: !cell.date, today: cell.date && isToday(cell.date), selected: !!cell.date && cell.date===selectedDate, weekend: (i%7)>=5 }"
-                @click="cell.date && (selectedDate = selectedDate===cell.date ? null : cell.date)">
-                <span class="bk-cell-day">{{ cell.day || '' }}</span>
-                <div class="bk-cell-events">
-                  <div v-for="b in bookingsOnDay(cell.date??'').slice(0,3)" :key="b.id"
-                    class="bk-event" :style="{ '--ec': b.sceneColor }"
-                    :title="`${b.timeStart}–${b.timeEnd} ${b.sceneName} · ${b.purpose}`">
-                    <span class="bk-event-time">{{ b.timeStart }}</span>
-                    <span class="bk-event-name">{{ b.purpose }}</span>
+            <a-spin :spinning="calLoading">
+              <div class="bk-cal-grid">
+                <div v-for="(cell,i) in calDays" :key="i"
+                  class="bk-cell"
+                  :class="{ empty: !cell.date, today: cell.date && isToday(cell.date), selected: !!cell.date && cell.date===selectedDate, weekend: (i%7)>=5 }"
+                  @click="cell.date && (selectedDate = selectedDate===cell.date ? null : cell.date)">
+                  <span class="bk-cell-day">{{ cell.day || '' }}</span>
+                  <div class="bk-cell-events">
+                    <div v-for="b in bookingsOnDay(cell.date??'').slice(0,3)" :key="b.id"
+                      class="bk-event" :style="{ '--ec': bookingSceneColor(b) }"
+                      :title="`${b.time_start}–${b.time_end} ${bookingSceneName(b)} · ${b.purpose || b.team}`">
+                      <span class="bk-event-time">{{ b.time_start }}</span>
+                      <span class="bk-event-name">{{ b.purpose || b.team }}</span>
+                    </div>
+                    <div v-if="bookingsOnDay(cell.date??'').length>3" class="bk-event-more">
+                      +{{ bookingsOnDay(cell.date??'').length-3 }} 条
+                    </div>
                   </div>
-                  <div v-if="bookingsOnDay(cell.date??'').length>3" class="bk-event-more">
-                    +{{ bookingsOnDay(cell.date??'').length-3 }} 条
-                  </div>
+                  <button v-if="cell.date" class="bk-cell-add" @click.stop="openNewBooking(cell.date)" title="新建预约">+</button>
                 </div>
-                <button v-if="cell.date" class="bk-cell-add" @click.stop="openNewBooking(cell.date)" title="新建预约">+</button>
               </div>
-            </div>
+            </a-spin>
           </div>
 
           <!-- 右侧：选中日期详情 -->
@@ -679,14 +1165,14 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
             </div>
             <template v-if="selectedDate && selectedDayBookings.length">
               <div class="bk-day-list">
-                <div v-for="b in selectedDayBookings" :key="b.id" class="bk-day-item" :style="{ '--bc': b.sceneColor }">
-                  <div class="bk-day-time mono">{{ b.timeStart }}–{{ b.timeEnd }}</div>
+                <div v-for="b in selectedDayBookings" :key="b.id" class="bk-day-item" :style="{ '--bc': bookingSceneColor(b) }">
+                  <div class="bk-day-time mono">{{ b.time_start }}–{{ b.time_end }}</div>
                   <div class="bk-day-info">
-                    <div class="bk-day-scene">{{ b.sceneName }}</div>
-                    <div class="bk-day-purpose">{{ b.purpose }}</div>
+                    <div class="bk-day-scene">{{ bookingSceneName(b) }}</div>
+                    <div class="bk-day-purpose">{{ b.purpose || '-' }}</div>
                     <div class="bk-day-meta">
                       <span>{{ b.team }}</span>
-                      <em :style="{ color:BOOK_STATUS[b.status].c }">{{ BOOK_STATUS[b.status].t }}</em>
+                      <em :style="{ color:bookStatusMeta(b.status).c }">{{ bookStatusMeta(b.status).t }}</em>
                     </div>
                   </div>
                   <div class="bk-day-actions">
@@ -714,8 +1200,8 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
         <div class="pp-panel" style="padding:0;margin-bottom:0">
           <div class="rc-filter">
             <div class="rc-f"><span>场景</span>
-              <a-select v-model:value="bkFilter.sceneName" allow-clear placeholder="全部场景"
-                :options="SCENES.map(s=>({value:s.name,label:s.name}))" />
+              <a-select v-model:value="bkFilter.sceneId" allow-clear placeholder="全部场景"
+                :options="allScenes.map(s=>({value:s.id,label:s.name}))" />
             </div>
             <div class="rc-f"><span>状态</span>
               <a-select v-model:value="bkFilter.status" :options="['全部','已确认','待审核','已取消'].map(v=>({value:v,label:v}))" />
@@ -724,22 +1210,25 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
               <a-date-picker v-model:value="bkFilter.date" value-format="YYYY-MM-DD" allow-clear style="width:100%" placeholder="选择日期" />
             </div>
             <div class="rc-btns" style="grid-column:span 3">
-              <a-button @click="Object.assign(bkFilter,{sceneId:'',status:'全部',date:''})">重置</a-button>
+              <a-button @click="Object.assign(bkFilter,{sceneId:undefined,status:'全部',date:''})">重置</a-button>
             </div>
           </div>
         </div>
         <div class="pp-panel" style="padding:0;overflow:hidden">
-          <a-table :data-source="bkList" row-key="id" size="middle"
-            :pagination="{ pageSize:12, showSizeChanger:false, showTotal:(t:number)=>`共 ${t} 条` }"
+          <a-table :data-source="bkList" :loading="bkLoading" row-key="id" size="middle"
+            :pagination="{ current: bkPage, total: bkTotal, pageSize: bkPageSize, showSizeChanger: false, showTotal: (t:number)=>`共 ${t} 条` }"
+            @change="(p: any) => { bkPage = p.current; loadBookingList() }"
             :locale="{ emptyText:'暂无预约记录' }"
-            :columns="[{title:'场景',dataIndex:'sceneName',width:130,ellipsis:true},{title:'日期',dataIndex:'date',width:100},{title:'时段',key:'time',width:130},{title:'使用单位',dataIndex:'team',width:100},{title:'用途',dataIndex:'purpose',ellipsis:true},{title:'状态',key:'status',width:90},{title:'创建人',dataIndex:'createdBy',width:80},{title:'创建时间',dataIndex:'createdAt',width:100},{title:'操作',key:'action',width:110,fixed:'right'}]">
+            :columns="[{title:'场景',key:'scene',width:130,ellipsis:true},{title:'日期',dataIndex:'booking_date',width:105},{title:'时段',key:'time',width:130},{title:'使用单位',dataIndex:'team',width:110},{title:'用途',dataIndex:'purpose',ellipsis:true},{title:'状态',key:'status',width:90},{title:'创建人',dataIndex:'created_by_name',width:90},{title:'创建时间',key:'created_at',width:105},{title:'操作',key:'action',width:110,fixed:'right'}]">
             <template #bodyCell="{ column, record }">
-              <template v-if="column.key==='time'"><span class="mono">{{ record.timeStart }} – {{ record.timeEnd }}</span></template>
-              <template v-else-if="column.key==='status'"><span :style="{ color:BOOK_STATUS[record.status].c }">{{ BOOK_STATUS[record.status].t }}</span></template>
+              <template v-if="column.key==='scene'">{{ bookingSceneName(record as BookingOut) }}</template>
+              <template v-else-if="column.key==='time'"><span class="mono">{{ record.time_start }} – {{ record.time_end }}</span></template>
+              <template v-else-if="column.key==='status'"><span :style="{ color:bookStatusMeta(record.status).c }">{{ bookStatusMeta(record.status).t }}</span></template>
+              <template v-else-if="column.key==='created_at'"><span class="mono">{{ fmtDate(record.created_at) }}</span></template>
               <template v-else-if="column.key==='action'">
                 <span class="bz-ops">
-                  <a v-if="record.status==='pending'" @click="approveBooking(record)">确认</a>
-                  <a v-if="record.status!=='cancelled'" class="d" @click="cancelBooking(record)">取消</a>
+                  <a v-if="record.status==='pending'" @click="approveBooking(record as BookingOut)">确认</a>
+                  <a v-if="record.status!=='cancelled'" class="d" @click="cancelBooking(record as BookingOut)">取消</a>
                 </span>
               </template>
             </template>
@@ -749,29 +1238,29 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
     </template>
 
     <!-- ══ 弹窗：场景编辑 ══ -->
-    <a-modal v-model:open="sceneFormOpen" :title="editingScene?'编辑场景':'新建场景'" :width="700" ok-text="保存" @ok="submitScene">
+    <a-modal v-model:open="sceneFormOpen" :title="editingScene?'编辑场景':'新建场景'" :width="700" ok-text="保存" :confirm-loading="sceneSubmitting" @ok="submitScene">
       <a-form layout="vertical" style="margin-top:12px">
         <a-row :gutter="16">
           <a-col :span="12"><a-form-item label="场景名称" required><a-input v-model:value="sceneForm.name" /></a-form-item></a-col>
-          <a-col :span="12"><a-form-item label="场景类型" required><a-select v-model:value="sceneForm.type" :options="SCENE_TYPES.map(v=>({value:v,label:v}))" /></a-form-item></a-col>
+          <a-col :span="12"><a-form-item label="场景类型" required><a-select v-model:value="sceneForm.type" :options="sceneTypes.map(v=>({value:v,label:v}))" /></a-form-item></a-col>
           <a-col :span="8"><a-form-item label="面积（m²）"><a-input-number v-model:value="sceneForm.area" style="width:100%" /></a-form-item></a-col>
           <a-col :span="8"><a-form-item label="同时容纳（台）"><a-input-number v-model:value="sceneForm.capacity" style="width:100%" /></a-form-item></a-col>
           <a-col :span="8"><a-form-item label="难度"><a-rate v-model:value="sceneForm.difficulty" /></a-form-item></a-col>
-          <a-col :span="8"><a-form-item label="开放时间"><a-input v-model:value="sceneForm.open" /></a-form-item></a-col>
-          <a-col :span="8"><a-form-item label="负责人"><a-select v-model:value="sceneForm.owner" :options="['周工','赵工','张杰'].map(v=>({value:v,label:v}))" /></a-form-item></a-col>
+          <a-col :span="8"><a-form-item label="开放时间"><a-input v-model:value="sceneForm.open_hours" /></a-form-item></a-col>
+          <a-col :span="8"><a-form-item label="负责人"><a-input v-model:value="sceneForm.owner" placeholder="负责人姓名" /></a-form-item></a-col>
           <a-col :span="8"><a-form-item label="场地位置"><a-input v-model:value="sceneForm.location" placeholder="如：A 栋 1 层" /></a-form-item></a-col>
         </a-row>
-        <a-form-item label="场景描述"><a-textarea v-model:value="sceneForm.desc" :rows="3" /></a-form-item>
+        <a-form-item label="场景描述"><a-textarea v-model:value="sceneForm.description" :rows="3" /></a-form-item>
       </a-form>
     </a-modal>
 
     <!-- 弹窗：变更状态 -->
-    <a-modal v-model:open="lcConfirmOpen" title="变更场景状态" ok-text="确认变更" @ok="pushStatus">
-      <div style="margin:12px 0 8px">
+    <a-modal v-model:open="lcConfirmOpen" title="变更场景状态" ok-text="确认变更" :confirm-loading="lcSubmitting" @ok="pushStatus">
+      <div v-if="cur" style="margin:12px 0 8px">
         将「{{ cur.name }}」的状态从
-        <span :style="{ color:SCENE_STATUS[cur.status].c }">{{ SCENE_STATUS[cur.status].t }}</span>
+        <span :style="{ color:statusMeta(cur.status).c }">{{ statusMeta(cur.status).t }}</span>
         变更为
-        <span v-if="lcTargetStatus" :style="{ color:(SCENE_STATUS as any)[lcTargetStatus].c }">{{ (SCENE_STATUS as any)[lcTargetStatus].t }}</span>
+        <span v-if="lcTargetStatus" :style="{ color:statusMeta(lcTargetStatus).c }">{{ statusMeta(lcTargetStatus).t }}</span>
       </div>
       <a-form-item label="备注说明" style="margin-top:12px">
         <a-textarea v-model:value="lcRemark" :rows="3" placeholder="说明变更原因（选填）" />
@@ -779,14 +1268,14 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
     </a-modal>
 
     <!-- 弹窗：监控视频 -->
-    <a-modal v-model:open="cameraOpen" :title="`${cur.name} — 监控视频`" width="760px" :footer="null">
+    <a-modal v-model:open="cameraOpen" :title="`${cur?.name ?? ''} — 监控视频`" width="760px" :footer="null">
       <div class="cam-wrap">
         <div class="cam-tip"><VideoCameraOutlined /> 当前场景暂未接入实时监控流，以下为监控通道示意</div>
         <div class="cam-grid">
           <div v-for="i in 4" :key="i" class="cam-cell">
             <div class="cam-placeholder">
               <VideoCameraOutlined style="font-size:28px;opacity:.35" />
-              <span>通道 {{ i }} · {{ cur.name }}</span>
+              <span>通道 {{ i }} · {{ cur?.name }}</span>
               <small class="mono muted">无信号 / 未接入</small>
             </div>
             <div class="cam-label">CAM-{{ String(i).padStart(2,'0') }} &nbsp;·&nbsp; {{ ['正门入口','内部全景','充电区','出口通道'][i-1] }}</div>
@@ -799,41 +1288,41 @@ const cancelBooking  = (b: any) => message.warning(`已取消预约（演示）`
     </a-modal>
 
     <!-- 弹窗：设施编辑 -->
-    <a-modal v-model:open="facilityFormOpen" :title="editingFacility?'编辑设施':'添加设施'" ok-text="保存" @ok="submitFacility">
+    <a-modal v-model:open="facilityFormOpen" :title="editingFacility?'编辑设施':'添加设施'" ok-text="保存" :confirm-loading="facSubmitting" @ok="submitFacility">
       <a-form layout="vertical" style="margin-top:12px">
         <a-row :gutter="16">
           <a-col :span="14"><a-form-item label="设施名称" required><a-input v-model:value="facilityForm.name" /></a-form-item></a-col>
-          <a-col :span="10"><a-form-item label="分类"><a-select v-model:value="facilityForm.category" :options="FACILITY_CATEGORIES.map(v=>({value:v,label:v}))" /></a-form-item></a-col>
+          <a-col :span="10"><a-form-item label="分类"><a-select v-model:value="facilityForm.category" :options="facilityCats.map(v=>({value:v,label:v}))" /></a-form-item></a-col>
           <a-col :span="8"><a-form-item label="数量"><a-input-number v-model:value="facilityForm.qty" :min="1" style="width:100%" /></a-form-item></a-col>
-          <a-col :span="8"><a-form-item label="安装日期"><a-date-picker v-model:value="facilityForm.installedAt" value-format="YYYY-MM-DD" style="width:100%" /></a-form-item></a-col>
+          <a-col :span="8"><a-form-item label="安装日期"><a-date-picker v-model:value="facilityForm.installed_at" value-format="YYYY-MM-DD" style="width:100%" /></a-form-item></a-col>
         </a-row>
         <a-form-item label="规格说明"><a-input v-model:value="facilityForm.spec" /></a-form-item>
         <a-form-item label="备注"><a-textarea v-model:value="facilityForm.remark" :rows="2" /></a-form-item>
       </a-form>
     </a-modal>
 
-    <!-- 弹窗：新建预约（含冲突检测） -->
-    <a-modal v-model:open="bookingFormOpen" title="新建预约" ok-text="提交预约" @ok="submitBooking">
+    <!-- 弹窗：新建预约（含服务端冲突检测） -->
+    <a-modal v-model:open="bookingFormOpen" title="新建预约" ok-text="提交预约" :confirm-loading="bookingSubmitting" @ok="submitBooking">
       <a-alert v-if="bookingConflict" type="error" show-icon style="margin-bottom:12px"
-        message="时段冲突" description="所选场景在该时段已有预约，请调整时间或更换场景。" />
+        message="时段冲突" :description="bookingConflictMsg" />
       <a-form layout="vertical" style="margin-top:12px">
         <a-form-item label="选择场景" required>
           <a-select v-model:value="bookingForm.sceneId" placeholder="仅显示已启用/试运行场景"
-            :options="SCENES.filter(s=>['active','trial'].includes(s.status)).map(s=>({value:s.id,label:s.name}))" />
+            :options="allScenes.filter(s=>['active','trial'].includes(s.status)).map(s=>({value:s.id,label:s.name}))" />
         </a-form-item>
         <a-row :gutter="16">
           <a-col :span="12"><a-form-item label="日期" required><a-date-picker v-model:value="bookingForm.date" value-format="YYYY-MM-DD" style="width:100%" placeholder="选择日期" /></a-form-item></a-col>
           <a-col :span="6"><a-form-item label="开始时间"><a-time-picker v-model:value="bookingForm.timeStart" value-format="HH:mm" format="HH:mm" :minute-step="15" style="width:100%" placeholder="开始" /></a-form-item></a-col>
           <a-col :span="6"><a-form-item label="结束时间"><a-time-picker v-model:value="bookingForm.timeEnd" value-format="HH:mm" format="HH:mm" :minute-step="15" style="width:100%" placeholder="结束" /></a-form-item></a-col>
           <a-col :span="12"><a-form-item label="使用单位" required><a-input v-model:value="bookingForm.team" /></a-form-item></a-col>
-          <a-col :span="12"><a-form-item label="用途" required><a-input v-model:value="bookingForm.purpose" /></a-form-item></a-col>
+          <a-col :span="12"><a-form-item label="用途"><a-input v-model:value="bookingForm.purpose" /></a-form-item></a-col>
         </a-row>
       </a-form>
     </a-modal>
 
     <!-- 弹窗：平面图放大 -->
-    <a-modal v-model:open="planOpen" :title="`${cur.name} · 场景平面图`" :width="1100" :footer="null">
-      <div style="aspect-ratio:16/10;margin-top:12px"><ScenePlan :items="cur.plan" /></div>
+    <a-modal v-model:open="planOpen" :title="`${cur?.name ?? ''} · 场景平面图`" :width="1100" :footer="null">
+      <div style="aspect-ratio:16/10;margin-top:12px"><ScenePlan :items="curPlan" /></div>
     </a-modal>
   </ModuleShell>
 </template>
