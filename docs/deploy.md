@@ -24,7 +24,20 @@
 
 ---
 
-## 2. 服务器站点目录
+## 2. 服务器站点目录与 Nginx 配置
 
-- 默认上传路径为 `/var/www/dms_port/dist`，将 Nginx / 宝塔 / 1Panel 站点根目录指向该目录（或通过 `DEPLOY_PATH` Secret 指定自定义路径）即可。
-- 如需在公网使用 **SRS WebRTC 实时视频**，请在 Nginx 中补充 `/rtc-proxy/` 反向代理，详见 [media.md](./media.md)。
+- 默认上传路径为 `/var/www/dms_port/dist`，将 Nginx / 宝塔 / 1Panel 站点根目录指向该目录（或通过 `DEPLOY_PATH` Secret 指定自定义路径）。
+- 仓库已提供与 `dms_collect` 同规范的 Nginx 配置模板：[deploy/nginx.dms-port.conf](../deploy/nginx.dms-port.conf)，包含：
+  - `location /api/` → 反向代理至本机后端 `http://127.0.0.1:8002`（未配置时 `POST /api/...` 会落到静态站点并返回 `405 Not Allowed`）
+  - `location /ws` → 反向代理 WebSocket 实时通道至 `http://127.0.0.1:8002`
+  - `location ~ ^/rtc-proxy/...` → 反向代理 SRS WebRTC 实时视频信令，详见 [media.md](./media.md)
+  - `index.html` 禁缓存与 `/assets/` 长缓存，确保热更新后立即生效
+
+在 39 服务器上一次性启用配置（若已有站点配置，直接把模板中的 `location /api/`、`/ws`、`/rtc-proxy/` 粘贴进去即可）：
+
+```bash
+sudo cp deploy/nginx.dms-port.conf /etc/nginx/conf.d/dms-port.conf
+sudo nginx -t && sudo nginx -s reload
+```
+
+配置完成后，后续推送代码到 `main` 分支，GitHub Actions 仅热更新 `dist/` 目录，无需再修改 Nginx 配置。
