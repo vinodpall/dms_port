@@ -152,8 +152,15 @@ function del(r: RoleListItem) {
   </section>
   <a-modal v-model:open="open" :title="editing ? '编辑角色' : '新增角色'" :width="480" :ok-text="editing ? '保存' : '添加'" :confirm-loading="submitting" @ok="submit">
     <a-form ref="formRef" :model="f" layout="vertical" style="margin-top:16px">
-      <a-form-item label="角色编码" name="role_code" :rules="[{ required: true, message: '请输入角色编码' }]">
-        <a-input v-model:value="f.role_code" :disabled="!!editing" placeholder="如：inspector（英文字母/数字/下划线）" />
+      <a-form-item
+        label="角色编码"
+        name="role_code"
+        :rules="[
+          { required: true, message: '请输入角色编码' },
+          { pattern: /^r_[a-z0-9_]+$/, message: '需以 r_ 开头，仅允许小写字母、数字和下划线' },
+        ]"
+      >
+        <a-input v-model:value="f.role_code" :disabled="!!editing" placeholder="如：r_inspector（以 r_ 开头，小写字母/数字/下划线）" />
       </a-form-item>
       <a-form-item label="角色名称" name="role_name" :rules="[{ required: true, message: '请输入角色名称' }]">
         <a-input v-model:value="f.role_name" placeholder="如：巡检操作员" />

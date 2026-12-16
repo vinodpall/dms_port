@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { AppstoreOutlined, LogoutOutlined, BellOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons-vue'
+import { AppstoreOutlined, LogoutOutlined, BellOutlined, MenuFoldOutlined, MenuUnfoldOutlined, KeyOutlined } from '@ant-design/icons-vue'
 import BrandMark from '@/components/BrandMark.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { PLATFORM } from '@/constants'
 import { useClock } from '@/composables/entry'
 import { useSession } from '@/stores/session'
+import { authApi, wsClient, type NotificationOut } from '@/api'
 import '@/styles/pages.css'
 
-export interface ShellNotice { id: string | number; level: 'crit' | 'warn' | 'info'; title: string; desc: string; time: string; read?: boolean }
+export interface ShellNotice { id: string | number; level: 'crit' | 'warn' | 'info'; title: string; desc: string; time: string; read?: boolean; link?: string | null }
 export interface ShellMenu { key: string; label: string; icon?: unknown; group?: string; badge?: number; soft?: boolean }
 const props = withDefaults(defineProps<{ title: string; en: string; menu?: ShellMenu[]; active?: string; flush?: boolean; noBell?: boolean; notices?: ShellNotice[] }>(), { menu: () => [], active: '', flush: false, noBell: false, notices: undefined })
 const emit = defineEmits<{ 'update:active': [string] }>()
@@ -30,17 +31,79 @@ const groups = computed(() => {
 /** 侧栏收缩（仅图标 + 悬浮提示），记忆在本地 */
 const collapsed = ref(localStorage.getItem('pp-side-collapsed') === '1')
 watch(collapsed, (v) => { localStorage.setItem('pp-side-collapsed', v ? '1' : '0'); setTimeout(() => window.dispatchEvent(new Event('resize')), 220) })
-/** 通知（交互对齐数据采集模块：点击铃铛弹出列表，可单条 / 全部标为已读） */
-const DEFAULT_NOTICES: ShellNotice[] = [
-  { id: 1, level: 'crit', title: '巡检狗 01 检测到温度超限', desc: '配电室 · 电缆接头温度 65.2℃', time: '2 分钟前' },
-  { id: 2, level: 'warn', title: '巡检车 02 设备离线', desc: '最后心跳 10-20 18:42', time: '18 分钟前' },
-  { id: 3, level: 'info', title: '定时任务「夜间重点」已完成', desc: '共 9 个任务点，1 个异常', time: '1 小时前' },
-]
-const list = ref<ShellNotice[]>((props.notices ?? DEFAULT_NOTICES).map((n) => ({ ...n })))
+
+function mapNoticeLevel(category?: string): ShellNotice['level'] {
+  const c = (category || '').toLowerCase()
+  if (c.includes('alarm') || c.includes('fault') || c.includes('crit') || c.includes('error')) return 'crit'
+  if (c.includes('warn') || c.includes('offline')) return 'warn'
+  return 'info'
+}
+
+function fmtNoticeTime(iso?: string): string {
+  if (!iso) return ''
+  return iso.replace('T', ' ').slice(5, 16)
+}
+
+function mapNotice(n: NotificationOut): ShellNotice {
+  return {
+    id: n.id,
+    level: mapNoticeLevel(n.category),
+    title: n.title,
+    desc: n.content || n.category || '系统通知',
+    time: fmtNoticeTime(n.created_at),
+    read: n.is_read,
+    link: n.link,
+  }
+}
+
+const list = ref<ShellNotice[]>(props.notices ? props.notices.map((n) => ({ ...n })) : [])
 watch(() => props.notices, (v) => { if (v) list.value = v.map((n) => ({ ...n })) })
 const unread = computed(() => list.value.filter((n) => !n.read).length)
 const bellOpen = ref(false)
-const readAll = () => list.value.forEach((n) => (n.read = true))
+let unsubAlerts: (() => void) | null = null
+
+async function loadNotices() {
+  if (props.notices || props.noBell || !session.authed) return
+  try {
+    const page = await authApi.getNotifications({ size: 20, sort: '-created_at' })
+    list.value = (page.items ?? []).map(mapNotice)
+  } catch { /* ignore */ }
+}
+
+watch(bellOpen, (open) => {
+  if (open && !props.notices) loadNotices()
+})
+
+onMounted(() => {
+  if (!props.notices && !props.noBell && session.authed) {
+    loadNotices()
+    unsubAlerts = wsClient.subscribe('alerts', () => {
+      loadNotices()
+    })
+  }
+})
+
+onBeforeUnmount(() => {
+  unsubAlerts?.()
+  unsubAlerts = null
+})
+
+async function markRead(a: ShellNotice) {
+  const wasUnread = !a.read
+  a.read = true
+  if (!props.notices && typeof a.id === 'number' && wasUnread) {
+    authApi.readNotifications({ ids: [a.id] }).catch(() => {})
+  }
+}
+
+async function readAll() {
+  list.value.forEach((n) => (n.read = true))
+  if (!props.notices) {
+    authApi.readNotifications({ all: true }).catch(() => {})
+  }
+}
+
+const openPwdModal = () => { window.dispatchEvent(new CustomEvent('dms:open-pwd')) }
 const logout = () => { session.logout(); router.replace({ name: 'login' }) }
 </script>
 
@@ -60,9 +123,9 @@ const logout = () => { session.logout(); router.replace({ name: 'login' }) }
             <div style="width:360px;max-width:92vw">
               <div class="pop-head"><span>通知</span><button type="button" class="btn ghost sm" @click="readAll">全部标为已读</button></div>
               <div style="max-height:380px;overflow:auto">
-                <button v-for="a in list" :key="a.id" type="button" class="notif menu-item" :class="{ unread: !a.read }" style="align-items:flex-start" @click="a.read = true">
+                <button v-for="a in list" :key="a.id" type="button" class="notif menu-item" :class="{ unread: !a.read }" style="align-items:flex-start" @click="markRead(a)">
                   <span class="alert-ico" :class="a.level"><AppIcon :name="a.level === 'info' ? 'info' : 'alert'" size="sm" /></span>
-                  <span style="flex:1;min-width:0"><p>{{ a.title }}</p><small>{{ a.desc }} · {{ a.time }}</small></span>
+                  <span style="flex:1;min-width:0"><p>{{ a.title }}</p><small>{{ a.desc }}<template v-if="a.time"> · {{ a.time }}</template></small></span>
                 </button>
                 <div v-if="!list.length" class="notif" style="justify-content:center;color:var(--faint)">暂无通知</div>
               </div>
@@ -74,7 +137,11 @@ const logout = () => { session.logout(); router.replace({ name: 'login' }) }
         <a-dropdown placement="bottomRight">
           <div class="pp-user"><span class="av">{{ session.info.init }}</span><span>{{ session.info.user }}<small>{{ session.info.name }}</small></span></div>
           <template #overlay>
-            <a-menu><a-menu-item key="portal" @click="router.push('/portal')"><AppstoreOutlined /> 模块导航</a-menu-item><a-menu-item key="out" danger @click="logout"><LogoutOutlined /> 退出登录</a-menu-item></a-menu>
+            <a-menu>
+              <a-menu-item key="portal" @click="router.push('/portal')"><AppstoreOutlined /> 模块导航</a-menu-item>
+              <a-menu-item key="pwd" @click="openPwdModal"><KeyOutlined /> 修改密码</a-menu-item>
+              <a-menu-item key="out" danger @click="logout"><LogoutOutlined /> 退出登录</a-menu-item>
+            </a-menu>
           </template>
         </a-dropdown>
       </div>

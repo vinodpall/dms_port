@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 遥操作控制台：全屏，画面为主；摇杆 / WASD 控制，急停常驻 */
+/** 遥操作控制台：全屏，画面为主；摇杆 / WASD 控制，WebSocket teleop.start/move/stop 实时传输 */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import { ArrowLeftOutlined } from '@ant-design/icons-vue'
@@ -7,33 +7,27 @@ import CamShot from '@/views/proto/biz/CamShot.vue'
 import { TYPE_META, type Device } from '@/models/device'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
 import LogList from '@/components/plugin/LogList.vue'
-import { stateOf } from '@/plugins/runtime'
-import { descriptorOf } from '@/plugins/catalog'
-import { execute, fieldsBy, fmtField, teleopOwner } from '@/plugins/runtime'
-import { modelOf, rtOf } from './store'
+import { wsClient } from '@/api/ws'
+import { execute, fieldsBy, fmtField, runtimeDescriptorOf, stateOf, teleopOwner, watchDeviceWs } from '@/plugins/runtime'
+import { loadDeviceDetailBundle, modelOf, rtOf } from './store'
 
 const props = defineProps<{ device: Device }>()
 const emit = defineEmits<{ exit: [] }>()
 const d = computed(() => props.device)
-const m = computed(() => modelOf(d.value)!)
+const m = computed(() => modelOf(d.value))
 const cam = ref(0)
 
 /* 速度档：按型号最高速度的比例 */
 const GEARS = [{ k: 0, l: '低速', r: 0.25 }, { k: 1, l: '中速', r: 0.5 }, { k: 2, l: '高速', r: 1 }]
 const gear = ref(0)
-const desc = computed(() => descriptorOf(d.value.modelId))
+const desc = computed(() => runtimeDescriptorOf(d.value.id || d.value.modelCode || d.value.modelId))
 const rt = computed(() => rtOf(d.value))
 const joy = computed(() => desc.value.controls.find((c) => c.kind === 'joystick'))
-/** 最高速度取插件声明的摇杆上限，未声明时回退型号规格 */
-const vmax = computed(() => joy.value?.maxSpeed ?? (parseFloat(m.value.spec.speed) || 1))
-const cams = computed(() => desc.value.video?.map((x) => ({ label: x.label, ir: !!x.ir })) ?? m.value.cameras.map((c) => ({ label: c, ir: c === '红外' })))
-/** HUD：插件声明 display 含 hud 的字段（速度由摇杆实时计算，单独显示） */
+const vmax = computed(() => joy.value?.maxSpeed ?? (parseFloat(m.value?.spec.speed ?? '1') || 1))
+const cams = computed(() => desc.value.video?.map((x) => ({ label: x.label, ir: !!x.ir })) ?? m.value?.cameras.map((c) => ({ label: c, ir: c === '红外' })) ?? [{ label: '前视', ir: false }])
 const hud = computed(() => fieldsBy(desc.value, 'hud').filter((f) => f.key !== 'speed' && f.type !== 'pose2d').map((f) => ({ f, ...fmtField(f, rt.value.values[f.key]) })))
 const estopCtl = computed(() => desc.value.controls.find((c) => c.key === 'estop'))
 const ME = '你'
-const st = computed(() => stateOf(d.value.id))
-const side = computed(() => desc.value.telemetry.filter((f) => f.type !== 'pose2d' && f.type !== 'gps' && f.display.some((x) => x === 'detail' || x === 'card')).slice(0, 9).map((f) => ({ f, ...(st.value?.online ? fmtField(f, st.value.values[f.key]) : { text: '--', unit: f.unit, warn: false }) })))
-/** 侧栏控制分组：按插件声明自动出现（机器狗姿态/步态/动作、无人机飞行、服务机器人技能…） */
 const ctlN = computed(() => desc.value.controls.filter((c) => c.kind !== 'joystick' && !['safety', 'teleop', 'navigation', 'task'].includes(c.group)).length)
 
 /* 摇杆向量（-1~1），来自拖拽或键盘 */
@@ -52,24 +46,106 @@ const move = (e: PointerEvent) => {
   v.x = x; v.y = y
 }
 const down = (e: PointerEvent) => { if (stopped.value) return; drag = true; (e.target as HTMLElement).setPointerCapture?.(e.pointerId); move(e) }
-const up = () => { drag = false; v.x = 0; v.y = 0 }
+const up = () => { drag = false; v.x = 0; v.y = 0; sendZero() }
 
 /* 急停 */
 const stopped = ref(false)
-const estop = () => { if (estopCtl.value) execute(d.value.id, estopCtl.value, undefined, { operator: ME, silent: true }); stopped.value = true; v.x = 0; v.y = 0; keys.clear(); message.error(`${d.value.name} 已急停`) }
+const estop = () => {
+  if (estopCtl.value) execute(d.value.id, estopCtl.value, undefined, { operator: ME, silent: true }).catch(() => {})
+  stopped.value = true
+  v.x = 0; v.y = 0
+  keys.clear()
+  sendZero()
+  message.error(`${d.value.name} 已急停`)
+}
 const resume = () => { stopped.value = false; message.success('已解除急停') }
 
+/* WebSocket 遥操作信令 */
+const numId = computed(() => d.value.numId ?? Number(d.value.id))
+const teleopActive = ref(false)
+let moveTimer: number | null = null
+let unsubWs: (() => void) | null = null
+let wasMoving = false
+
+function buildAxes(vx: number, wz: number): Record<string, number> {
+  const axesList = joy.value?.axes ?? ['vx', 'wz']
+  const out: Record<string, number> = {}
+  if (axesList.includes('vx')) out.vx = vx
+  if (axesList.includes('vy')) out.vy = 0
+  if (axesList.includes('wz')) out.wz = wz
+  if (axesList.includes('vz')) out.vz = 0
+  if (!Object.keys(out).length) {
+    out.vx = vx
+    out.wz = wz
+  }
+  return out
+}
+
+function sendZero() {
+  if (!teleopActive.value || !numId.value) return
+  wsClient.teleopMove(numId.value, buildAxes(0, 0))
+  wasMoving = false
+}
 
 const onKey = (e: KeyboardEvent, on: boolean) => {
   if ((e.target as HTMLElement)?.closest('input, textarea')) return
   const k = e.key.toLowerCase()
   if (k === ' ' && on) { e.preventDefault(); estop(); return }
   if (!'wasd'.includes(k) || k.length !== 1 || stopped.value) return
-  on ? keys.add(k) : keys.delete(k); fromKeys()
+  on ? keys.add(k) : keys.delete(k)
+  fromKeys()
+  if (v.x === 0 && v.y === 0 && wasMoving) sendZero()
 }
-const kd = (e: KeyboardEvent) => onKey(e, true), ku = (e: KeyboardEvent) => onKey(e, false)
-onMounted(() => { teleopOwner[d.value.id] = ME; window.addEventListener('keydown', kd); window.addEventListener('keyup', ku) })
-onBeforeUnmount(() => { delete teleopOwner[d.value.id]; window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku) })
+const kd = (e: KeyboardEvent) => onKey(e, true)
+const ku = (e: KeyboardEvent) => onKey(e, false)
+
+onMounted(async () => {
+  window.addEventListener('keydown', kd)
+  window.addEventListener('keyup', ku)
+  if (numId.value) {
+    await loadDeviceDetailBundle(numId.value).catch(() => {})
+    unsubWs = watchDeviceWs(d.value.id, numId.value, d.value.modelCode || d.value.modelId)
+    try {
+      const ack = await wsClient.teleopStart(numId.value)
+      if (!ack.ok) {
+        message.error(ack.message || '申请遥操作控制权失败')
+        emit('exit')
+        return
+      }
+      teleopActive.value = true
+      teleopOwner[d.value.id] = ME
+      const intervalMs = Math.max(50, joy.value?.heartbeatMs ?? 200)
+      moveTimer = window.setInterval(() => {
+        if (!teleopActive.value || !numId.value) return
+        if (stopped.value) return
+        const moving = Math.abs(v.x) > 0.01 || Math.abs(v.y) > 0.01
+        if (moving) {
+          const factor = GEARS[gear.value].r
+          wsClient.teleopMove(numId.value, buildAxes(+(v.y * factor).toFixed(3), +(-v.x * factor).toFixed(3)))
+          wasMoving = true
+        } else if (wasMoving) {
+          sendZero()
+        }
+      }, intervalMs)
+    } catch (e) {
+      message.error((e as Error).message || '遥操作连接失败')
+      emit('exit')
+    }
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', kd)
+  window.removeEventListener('keyup', ku)
+  if (moveTimer !== null) window.clearInterval(moveTimer)
+  unsubWs?.()
+  unsubWs = null
+  if (teleopActive.value && numId.value) {
+    teleopActive.value = false
+    wsClient.teleopStop(numId.value).catch(() => {})
+  }
+  delete teleopOwner[d.value.id]
+})
 
 const exit = () => Modal.confirm({ title: '退出遥操作？', content: '退出后设备将停止运动并释放控制权。', okText: '退出', cancelText: '继续操作', onOk: () => emit('exit') })
 </script>
@@ -79,8 +155,8 @@ const exit = () => Modal.confirm({ title: '退出遥操作？', content: '退出
     <header class="to-top">
       <a-button type="text" class="to-back" @click="exit"><ArrowLeftOutlined />退出遥操作</a-button>
       <i class="to-sep" />
-      <b>{{ d.name }}</b><span class="to-tag">{{ TYPE_META[d.type].label }}</span><span class="muted">{{ m.name }}</span>
-      <span class="to-own"><i />控制权：你</span>
+      <b>{{ d.name }}</b><span class="to-tag">{{ TYPE_META[d.type]?.label ?? d.categoryName ?? d.type }}</span><span class="muted">{{ m?.name ?? d.modelName ?? '' }}</span>
+      <span class="to-own"><i />{{ teleopActive ? '控制权：你（已建立 WS 会话）' : '连接控制权中…' }}</span>
     </header>
 
     <div class="to-body" :class="{ solo: !ctlN }">

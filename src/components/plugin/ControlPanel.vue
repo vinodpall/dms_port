@@ -37,7 +37,11 @@ const sections = computed(() => {
 const st = computed(() => stateOf(props.deviceId))
 const cs = (c: ControlDef) => ctrlState(props.deviceId, c)
 const running = (c: ControlDef) => busyOf(props.deviceId)?.control === c.key
-const val = (c: ControlDef) => (c.stateKey ? st.value?.values[c.stateKey] : undefined)
+const val = (c: ControlDef) => {
+  const k = c.stateKey ?? c.key
+  if (st.value?.controlValues && k in st.value.controlValues) return st.value.controlValues[k]
+  return st.value?.values?.[k]
+}
 const RICH_COLORS = ['#2ED3E6', '#45E3A8', '#FFC15C', '#A78BFA', '#60A5FA', '#F472B6', '#FF7A7A', '#4ADE80']
 const btnColor = (s: { items: ControlDef[] }, c: ControlDef) => {
   const btns = s.items.filter((x) => x.kind === 'button')
@@ -58,8 +62,8 @@ function click(c: ControlDef) {
 }
 function toggle(c: ControlDef) {
   const on = !val(c)
-  if (on && c.confirm) { Modal.confirm({ title: `开启「${c.label}」？`, content: c.confirm, okText: '开启', cancelText: '取消', onOk: () => { run(c) } }); return }
-  run(c)
+  if (on && c.confirm) { Modal.confirm({ title: `开启「${c.label}」？`, content: c.confirm, okText: '开启', cancelText: '取消', onOk: () => { run(c, { value: on }) } }); return }
+  run(c, { value: on })
 }
 const slide = reactive<Record<string, number>>({})
 const pick = (c: ControlDef, v: any) => { if (v !== val(c)) run(c, { value: v }) }

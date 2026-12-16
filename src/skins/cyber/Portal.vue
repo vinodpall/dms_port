@@ -8,12 +8,16 @@ import { ICONS } from './art'
 import { prefetchModules, routeLoading } from '@/router'
 import './cyber.css'
 import { useRouter } from 'vue-router'
-import { SettingOutlined } from '@ant-design/icons-vue'
+import { KeyOutlined, SettingOutlined } from '@ant-design/icons-vue'
 const sysRouter = useRouter()
 
 const { session, ok, enter, logout } = usePortal()
 const { open, root } = usePop()
 const { time, now } = useClock()
+const openPwd = () => {
+  open.value = false
+  window.dispatchEvent(new CustomEvent('dms:open-pwd'))
+}
 
 /* ---------- 舞台几何 ---------- */
 const STAGE_W = 1600
@@ -105,7 +109,10 @@ const stageStyle = computed(() => ({
             <span class="who">{{ session.info.user }}<small>{{ session.info.name }}</small></span>
             <AppIcon name="down" size="sm" />
           </button>
-          <div v-if="open" class="cy-menu" role="menu"><button type="button" role="menuitem" @click="logout"><AppIcon name="logout" size="sm" />退出登录</button></div>
+          <div v-if="open" class="cy-menu" role="menu">
+            <button type="button" role="menuitem" @click="openPwd"><KeyOutlined style="font-size:14px" />修改密码</button>
+            <button type="button" role="menuitem" @click="logout"><AppIcon name="logout" size="sm" />退出登录</button>
+          </div>
         </div>
       </div>
     </header>

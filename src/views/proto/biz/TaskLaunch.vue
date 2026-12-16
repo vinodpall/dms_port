@@ -1,108 +1,222 @@
 <script setup lang="ts">
-/** 任务下发：选择 → 启动前检查 → 参数 → 启动步骤（对齐 robot_web Mission.vue 启动流程），全模块共用 */
-import { computed, reactive, ref, watch } from 'vue'
+/** 任务下发：选择目标 → 后端前置检查 (/biz/runs/check) → 下发 (/biz/runs)，全模块共用 */
+import { computed, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
-import { CheckCircleFilled, CloseCircleFilled, LoadingOutlined } from '@ant-design/icons-vue'
-import { GAITS, OBS_MODES } from '@/mock/biz'
+import { CheckCircleFilled, CloseCircleFilled, ReloadOutlined } from '@ant-design/icons-vue'
+import { bizApi, type BizCheckItem } from '@/api/biz'
+import { ApiError } from '@/api/client'
 import {
-  rt, isDog, myRoutes, myGroups, db, curId, routeById, groupById, shortName,
-  preCheck, bootSteps, launch, stopRun, togglePause, gotoStart, launchReq,
+  curNumId,
+  launchReq,
+  pointGroups,
+  refreshHome,
+  routes,
+  taskChains,
+  trackGroups,
 } from './store'
 
 const emit = defineEmits<{ go: [tab: string, sub?: string] }>()
-const kind = computed(() => launchReq.kind)
-const rid = ref(''); const gid = ref(''); const mid = ref('')
-const sf = reactive({ obs: '停障模式', gait: 1, circle: 1 })
-const trackGroups = computed(() => myGroups.value.filter((g) => g.kind === '循迹' && g.route === rid.value))
-const pubGroups = computed(() => myGroups.value.filter((g) => g.kind === '发布点'))
-const myMulti = computed(() => db.multi.filter((m) => m.robot === curId.value))
-watch(() => launchReq.n, () => {
-  rid.value = launchReq.route || myRoutes.value[0]?.id || ''
-  mid.value = launchReq.multi || myMulti.value[0]?.id || ''
-  const l = kind.value === '发布点任务' ? pubGroups.value : myGroups.value.filter((g) => g.kind === '循迹' && g.route === rid.value)
-  gid.value = launchReq.group && l.some((g) => g.id === launchReq.group) ? launchReq.group : l[0]?.id ?? ''
-  Object.assign(sf, { obs: rt.value.obsMode, gait: 1, circle: 1 })
-})
-const pickRoute = (v: string) => { rid.value = v; gid.value = trackGroups.value[0]?.id ?? '' }
 
-const route = computed(() => (kind.value === '循迹任务' ? routeById(rid.value) : undefined))
-const group = computed(() => groupById(gid.value))
-const multi = computed(() => myMulti.value.find((m) => m.id === mid.value))
-const checks = computed(() => {
-  if (kind.value !== '多任务组') return preCheck(kind.value, rid.value, gid.value)
-  return [
-    ...preCheck('多任务组', undefined, multi.value?.steps[0]?.group).filter((c) => !c.t.startsWith('任务组')),
-    { t: '多任务组包含任务', ok: !!multi.value?.steps.length, m: multi.value ? '多任务组中没有任务' : '请先选择多任务组' },
-  ]
+const kind = computed(() => launchReq.kind)
+const kindTitle = computed(() =>
+  kind.value === 'track' ? '循迹任务' : kind.value === 'point' ? '发布点任务' : '多任务组',
+)
+
+const rid = ref<number | undefined>()
+const gid = ref<number | undefined>()
+const cid = ref<number | undefined>()
+const laps = ref(1)
+
+const checking = ref(false)
+const submitting = ref(false)
+const checks = ref<BizCheckItem[]>([])
+const checkOk = ref(false)
+
+const routeTrackGroups = computed(() =>
+  rid.value ? trackGroups.value.filter((g) => g.route_id === rid.value) : trackGroups.value,
+)
+
+const targetType = computed<'group' | 'chain'>(() => (kind.value === 'chain' ? 'chain' : 'group'))
+const targetId = computed<number | undefined>(() => (kind.value === 'chain' ? cid.value : gid.value))
+
+async function runPrecheck() {
+  if (!launchReq.open || !curNumId.value || !targetId.value) {
+    checks.value = []
+    checkOk.value = false
+    return
+  }
+  checking.value = true
+  try {
+    const res = await bizApi.checkRun({
+      device_id: curNumId.value,
+      target_type: targetType.value,
+      target_id: targetId.value,
+      laps: targetType.value === 'group' ? laps.value : 1,
+    })
+    checks.value = res.checks ?? []
+    checkOk.value = Boolean(res.ok ?? res.ready ?? checks.value.every((c) => c.ok))
+  } catch (e: any) {
+    checks.value = [{ item: '前置检查', ok: false, message: e?.message || '检查失败' }]
+    checkOk.value = false
+  } finally {
+    checking.value = false
+  }
+}
+
+watch(
+  () => launchReq.n,
+  () => {
+    laps.value = 1
+    if (kind.value === 'track') {
+      rid.value = launchReq.routeId ?? routes.value[0]?.id
+      const list = rid.value ? trackGroups.value.filter((g) => g.route_id === rid.value) : trackGroups.value
+      gid.value = launchReq.groupId && list.some((g) => g.id === launchReq.groupId) ? launchReq.groupId : list[0]?.id
+    } else if (kind.value === 'point') {
+      gid.value = launchReq.groupId ?? pointGroups.value[0]?.id
+    } else {
+      cid.value = launchReq.chainId ?? taskChains.value[0]?.id
+    }
+    runPrecheck()
+  },
+)
+
+const pickRoute = (v: number) => {
+  rid.value = v
+  const list = trackGroups.value.filter((g) => g.route_id === v)
+  gid.value = list[0]?.id
+}
+
+watch([targetType, targetId, laps], () => {
+  if (launchReq.open) runPrecheck()
 })
-const ready = computed(() => checks.value.every((c) => c.ok))
-const close = () => { launchReq.open = false }
-const fix = (t: string) => {
-  if (t.startsWith('导航 /') || t.startsWith('INS /') || t.startsWith('导航地图')) return { l: '去开启', f: () => { close(); emit('go', 'nav', 'loc') } }
-  if (t.startsWith('位于路线起点')) return { l: '前往起点', f: () => route.value && gotoStart(route.value) }
-  if (t.startsWith('任务组') || t.startsWith('已选择路线')) return { l: '去配置', f: () => { close(); emit('go', 'task', 'route') } }
-  if (t.startsWith('多任务组')) return { l: '去配置', f: () => { close(); emit('go', 'task', 'multi') } }
-  if (t.startsWith('无其他任务')) return { l: '关闭任务', f: stopRun }
-  if (t.startsWith('导航未暂停')) return { l: '恢复', f: togglePause }
+
+const checkLabel = (c: BizCheckItem) => c.item || c.label || c.t || c.key || '检查项'
+const checkMsg = (c: BizCheckItem) => c.message || c.m || checkLabel(c)
+
+const close = () => {
+  launchReq.open = false
+}
+
+const fixAction = (label: string) => {
+  if (label.includes('导航') || label.includes('定位') || label.includes('地图')) {
+    return { l: '去导航定位', f: () => { close(); emit('go', 'nav', 'loc') } }
+  }
+  if (label.includes('任务点') || label.includes('路线')) {
+    return { l: '去配置', f: () => { close(); emit('go', 'task', kind.value === 'point' ? 'pub' : 'route') } }
+  }
+  if (label.includes('多任务组')) {
+    return { l: '去配置', f: () => { close(); emit('go', 'task', 'multi') } }
+  }
   return null
 }
 
-/* 启动步骤 */
-const boot = reactive({ open: false, list: [] as { t: string; s: 'p' | 's' }[], done: false })
-const ok = () => {
-  if (!ready.value) return message.error(checks.value.find((c) => !c.ok)!.m)
-  let run
-  if (kind.value === '多任务组') { const m = multi.value!; const s0 = m.steps[0]; run = { kind: kind.value, name: `${m.name}（1/${m.steps.length}）`, route: s0.route || undefined, group: s0.group, obs: s0.obs, gait: isDog.value ? GAITS[s0.gait - 1] : '—', circle: s0.circle } }
-  else { const g = group.value!; const r = route.value; run = { kind: kind.value, name: r ? `${shortName(r)} / ${g.name}` : g.name, route: r?.id, group: g.id, obs: sf.obs, gait: isDog.value ? GAITS[sf.gait - 1] : '—', circle: sf.circle } }
-  close(); boot.open = true; boot.done = false; boot.list = []
-  const all = bootSteps(); let i = 0
-  const next = () => {
-    if (i > 0) boot.list[i - 1].s = 's'
-    if (i >= all.length) { boot.done = true; launch(run); message.success('任务启动成功'); setTimeout(() => { boot.open = false }, 700); return }
-    boot.list.push({ t: all[i], s: 'p' }); i++; setTimeout(next, 380 + Math.random() * 260)
+async function submitRun() {
+  if (!curNumId.value || !targetId.value) return message.error('请选择执行目标')
+  submitting.value = true
+  try {
+    await bizApi.createRun({
+      device_id: curNumId.value,
+      target_type: targetType.value,
+      target_id: targetId.value,
+      laps: targetType.value === 'group' ? laps.value : 1,
+    })
+    message.success('任务下发成功')
+    close()
+    await refreshHome(curNumId.value)
+  } catch (e: any) {
+    if (e instanceof ApiError && e.code === 40901) {
+      const detail = e.data as { checks?: BizCheckItem[] } | undefined
+      if (Array.isArray(detail?.checks)) {
+        checks.value = detail.checks
+        checkOk.value = false
+      }
+      message.error(e.message || '前置检查未通过，无法下发任务')
+    } else {
+      message.error(e?.message || '下发任务失败')
+    }
+  } finally {
+    submitting.value = false
   }
-  next()
 }
 </script>
 
 <template>
-  <a-modal v-model:open="launchReq.open" :title="`下发${kind}`" :width="500" ok-text="开始任务" :ok-button-props="{ disabled: !ready }" @ok="ok">
+  <a-modal
+    v-model:open="launchReq.open"
+    :title="`下发${kindTitle}`"
+    :width="520"
+    ok-text="开始任务"
+    :confirm-loading="submitting"
+    :ok-button-props="{ disabled: !targetId || checking || !checkOk }"
+    @ok="submitRun"
+  >
     <a-form layout="vertical" class="bz-form tl">
-      <template v-if="kind === '循迹任务'">
-        <a-form-item label="循迹路线"><a-select :value="rid" placeholder="请选择路线" :options="myRoutes.map((r) => ({ value: r.id, label: r.name }))" @change="(v: any) => pickRoute(String(v))" /></a-form-item>
-        <a-form-item label="任务组"><a-select v-model:value="gid" placeholder="请选择任务组" :options="trackGroups.map((g) => ({ value: g.id, label: `${g.name}（${g.points.length} 个任务点）` }))" /></a-form-item>
+      <template v-if="kind === 'track'">
+        <a-form-item label="循迹路线">
+          <a-select
+            :value="rid"
+            placeholder="请选择路线"
+            :options="routes.map((r) => ({ value: r.id, label: r.name }))"
+            @change="(v: any) => pickRoute(Number(v))"
+          />
+        </a-form-item>
+        <a-form-item label="任务组">
+          <a-select
+            v-model:value="gid"
+            placeholder="请选择任务组"
+            :options="routeTrackGroups.map((g) => ({ value: g.id, label: `${g.name}（${g.point_count ?? g.points?.length ?? 0} 个任务点）` }))"
+          />
+        </a-form-item>
       </template>
-      <a-form-item v-else-if="kind === '发布点任务'" label="发布点任务组"><a-select v-model:value="gid" placeholder="请选择任务组" :options="pubGroups.map((g) => ({ value: g.id, label: `${g.name}（${g.points.length} 个任务点）` }))" /></a-form-item>
-      <a-form-item v-else label="多任务组"><a-select v-model:value="mid" placeholder="请选择多任务组" :options="myMulti.map((m) => ({ value: m.id, label: `${m.name}（${m.steps.length} 个任务）` }))" /></a-form-item>
 
-      <div class="tl-h">启动前检查<span>{{ checks.filter((c) => c.ok).length }} / {{ checks.length }}</span></div>
-      <ul class="bz-check tl-check">
-        <li v-for="c in checks" :key="c.t"><CheckCircleFilled v-if="c.ok" class="ok" /><CloseCircleFilled v-else class="no" /><span :class="{ muted: c.ok }">{{ c.ok ? c.t : c.m }}</span><a v-if="!c.ok && fix(c.t)" @click="fix(c.t)!.f()">{{ fix(c.t)!.l }}</a></li>
-      </ul>
+      <a-form-item v-else-if="kind === 'point'" label="发布点任务组">
+        <a-select
+          v-model:value="gid"
+          placeholder="请选择任务组"
+          :options="pointGroups.map((g) => ({ value: g.id, label: `${g.name}（${g.point_count ?? g.points?.length ?? 0} 个任务点）` }))"
+        />
+      </a-form-item>
 
-      <template v-if="kind !== '多任务组'">
-        <div class="tl-h">任务参数</div>
-        <a-row :gutter="12">
-          <a-col :span="isDog ? 10 : 16"><a-form-item label="避障模式"><a-select v-model:value="sf.obs" :options="OBS_MODES.map((o) => ({ value: o, label: o }))" /></a-form-item></a-col>
-          <a-col v-if="isDog" :span="8"><a-form-item label="步态"><a-select v-model:value="sf.gait" :options="GAITS.map((g, i) => ({ value: i + 1, label: g }))" /></a-form-item></a-col>
-          <a-col :span="isDog ? 6 : 8"><a-form-item label="圈数"><a-input-number v-model:value="sf.circle" :min="1" :max="99" style="width:100%" /></a-form-item></a-col>
-        </a-row>
-      </template>
-      <p v-else class="muted tl-note">多任务组按顺序执行，每个任务使用其自身配置的避障、步态与圈数。</p>
+      <a-form-item v-else label="多任务组">
+        <a-select
+          v-model:value="cid"
+          placeholder="请选择多任务组"
+          :options="taskChains.map((c) => ({ value: c.id, label: `${c.name}（${c.steps.length} 个步骤）` }))"
+        />
+      </a-form-item>
+
+      <a-form-item v-if="kind !== 'chain'" label="循环圈数">
+        <a-input-number v-model:value="laps" :min="1" :max="100" style="width:140px" />
+      </a-form-item>
+      <p v-else class="muted tl-note">多任务组按顺序执行，每一步使用其自身配置的圈数与参数。</p>
+
+      <div class="tl-h">
+        <span>启动前检查</span>
+        <span>
+          {{ checks.filter((c) => c.ok).length }} / {{ checks.length }}
+          <a style="margin-left:8px" @click="runPrecheck"><ReloadOutlined /> 刷新</a>
+        </span>
+      </div>
+      <a-spin :spinning="checking">
+        <ul class="bz-check tl-check">
+          <li v-for="(c, idx) in checks" :key="idx">
+            <CheckCircleFilled v-if="c.ok" class="ok" />
+            <CloseCircleFilled v-else class="no" />
+            <span :class="{ muted: c.ok, bad: !c.ok }">{{ c.ok ? checkLabel(c) : `${checkLabel(c)}：${checkMsg(c)}` }}</span>
+            <a v-if="!c.ok && fixAction(checkLabel(c))" @click="fixAction(checkLabel(c))!.f()">{{ fixAction(checkLabel(c))!.l }}</a>
+          </li>
+          <li v-if="!checks.length && !checking" class="muted">请先选择目标任务</li>
+        </ul>
+      </a-spin>
     </a-form>
-  </a-modal>
-
-  <a-modal v-model:open="boot.open" title="任务启动中" :width="460" :footer="null" :closable="boot.done" :mask-closable="false">
-    <ul class="bz-steps-log">
-      <li v-for="(s, i) in boot.list" :key="i"><LoadingOutlined v-if="s.s === 'p'" class="p" /><CheckCircleFilled v-else class="s" /><span>{{ s.t }}</span></li>
-      <li v-if="boot.done"><CheckCircleFilled class="s" /><b>任务启动成功</b></li>
-    </ul>
   </a-modal>
 </template>
 
 <style scoped>
 .tl { margin-top: 14px; }
-.tl-h { display: flex; justify-content: space-between; margin: 4px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); } .tl-h span { font-weight: 400; font-size: 12px; color: var(--muted); }
-.tl-check { margin-bottom: 14px; padding: 4px 12px; background: rgba(46,211,230,.04); border: 1px solid var(--line); border-radius: 7px; }
-.tl-note { margin: 0 0 4px; font-size: 12.5px; }
+.tl-h { display: flex; justify-content: space-between; margin: 4px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+.tl-h span:last-child { font-weight: 400; font-size: 12px; color: var(--muted); }
+.tl-check { margin-bottom: 10px; padding: 6px 12px; background: rgba(46,211,230,.04); border: 1px solid var(--line); border-radius: 7px; min-height: 44px; }
+.tl-check .bad { color: #FF7A7A; }
+.tl-note { margin: 0 0 12px; font-size: 12.5px; }
 </style>

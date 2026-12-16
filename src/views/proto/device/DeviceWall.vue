@@ -10,33 +10,72 @@ import { message } from 'ant-design-vue'
 import { SearchOutlined, ExpandOutlined, CompressOutlined, CloseOutlined, StarOutlined, StarFilled } from '@ant-design/icons-vue'
 import CamShot from '../biz/CamShot.vue'
 import { fleet, modelOf } from './store'
+import { runtimeDescriptorOf } from '@/plugins/runtime'
 import { TYPE_META } from '@/models/device'
 
 const MAX = 32
 interface Ch { key: string; dev: string; name: string; cam: string; status: string; area: string; seed: number; ir: boolean }
-const channels = computed<Ch[]>(() => fleet.devices.flatMap((d, di) => (modelOf(d)?.cameras ?? ['前视']).map((c, ci) => ({ key: `${d.id}/${ci}`, dev: d.id, name: d.name, cam: c, status: d.status, area: d.area, seed: di * 7 + ci * 3 + 1, ir: c === '红外' }))))
+const channels = computed<Ch[]>(() =>
+  fleet.devices.flatMap((d, di) => {
+    const descCams = runtimeDescriptorOf(d.id || d.modelCode || d.modelId).video?.map((v) => v.label)
+    const cams = descCams?.length ? descCams : modelOf(d)?.cameras?.length ? modelOf(d)!.cameras : ['前视']
+    return cams.map((c, ci) => ({
+      key: `${d.id}/${ci}`,
+      dev: d.id,
+      name: d.name,
+      cam: c,
+      status: d.status,
+      area: d.area,
+      seed: di * 7 + ci * 3 + 1,
+      ir: c.includes('红外'),
+    }))
+  }),
+)
 
 /* ---------- 左侧通道树 ---------- */
 const kw = ref('')
 const onlyOn = ref(false)
 const open = ref<Record<string, boolean>>({})
-const devs = computed(() => fleet.devices.filter((d) => (!onlyOn.value || d.status === 'online') && (!kw.value || `${d.name}${d.id}${d.area}`.includes(kw.value.trim()))))
+const devs = computed(() => fleet.devices.filter((d) => (!onlyOn.value || d.status === 'online') && (!kw.value || `${d.name}${d.code || ''}${d.id}${d.area}`.toLowerCase().includes(kw.value.trim().toLowerCase()))))
 const chOf = (id: string) => channels.value.filter((c) => c.dev === id)
 const sel = ref<string[]>([])
-// 默认：在线设备的云台（无云台取第一路），9 路
-sel.value = fleet.devices.filter((d) => d.status === 'online').slice(0, 9).map((d) => { const cs = modelOf(d)?.cameras ?? []; const i = Math.max(0, cs.indexOf('云台')); return `${d.id}/${i}` })
+const userTouched = ref(false)
+
+watch(
+  () => fleet.devices,
+  (list) => {
+    if (userTouched.value || sel.value.length || !list.length) return
+    sel.value = list
+      .filter((d) => d.status === 'online')
+      .slice(0, 9)
+      .map((d) => {
+        const cs = modelOf(d)?.cameras ?? []
+        const i = Math.max(0, cs.indexOf('云台'))
+        return `${d.id}/${i}`
+      })
+  },
+  { immediate: true, deep: true },
+)
+
 const toggle = (k: string) => {
+  userTouched.value = true
   const i = sel.value.indexOf(k)
   if (i >= 0) sel.value.splice(i, 1)
   else { if (sel.value.length >= MAX) return message.warning(`最多同时显示 ${MAX} 路画面`); sel.value.push(k) }
 }
 const devState = (id: string) => { const n = chOf(id).filter((c) => sel.value.includes(c.key)).length; return n === 0 ? 0 : n === chOf(id).length ? 2 : 1 }
 const toggleDev = (id: string) => {
+  userTouched.value = true
   const cs = chOf(id).map((c) => c.key)
   if (devState(id) === 2) sel.value = sel.value.filter((k) => !cs.includes(k))
   else { const add = cs.filter((k) => !sel.value.includes(k)); if (sel.value.length + add.length > MAX) return message.warning(`最多同时显示 ${MAX} 路画面`); sel.value.push(...add) }
 }
-const STATUS: Record<string, { t: string; c: string }> = { online: { t: '在线', c: '#45E3A8' }, offline: { t: '离线', c: '#8EA6BE' }, fault: { t: '故障', c: '#FF7A7A' } }
+const STATUS: Record<string, { t: string; c: string }> = {
+  online: { t: '在线', c: '#45E3A8' },
+  offline: { t: '离线', c: '#8EA6BE' },
+  fault: { t: '故障', c: '#FF7A7A' },
+  maintenance: { t: '维护中', c: '#FFA940' },
+}
 
 /* ---------- 布局 ---------- */
 const layout = ref<'auto' | 1 | 4 | 9 | 16 | 25 | 32>('auto')
@@ -66,7 +105,6 @@ const best = (n: number, W: number, H: number) => {
   return b
 }
 const isFeat = computed(() => featured.value && !maxKey.value && shown.value.length > 1)
-/* 主次画面：主画面在左侧按 16:9 撑满高度（不超过宽度的 60%、不少于 45%），其余在右侧区域自适应排布 */
 const mainW = computed(() => Math.round(Math.max(size.value.w * 0.45, Math.min(size.value.h * 16 / 9, size.value.w * 0.6))))
 const subW = computed(() => size.value.w - mainW.value - GAP)
 const grid = computed(() => {
@@ -75,7 +113,7 @@ const grid = computed(() => {
   if (layout.value !== 'auto' && !maxKey.value) {
     const L = FIXED[layout.value]
     if (n <= L[0] * L[1]) return { c: L[0], r: L[1], w: 0 }
-    const k = [4, 9, 16, 25, 32].find((x) => x >= n) ?? 32 // 超出所选分屏时自动扩展，保证同屏
+    const k = [4, 9, 16, 25, 32].find((x) => x >= n) ?? 32
     return { c: FIXED[k][0], r: FIXED[k][1], w: 0 }
   }
   return best(n, size.value.w, size.value.h)
@@ -87,7 +125,7 @@ const empties = computed(() => (maxKey.value ? 0 : Math.max(0, grid.value.c * gr
 
 const active = ref('')
 const setMain = (k: string) => { mainKey.value = k; featured.value = true; maxKey.value = '' }
-const close = (k: string) => { sel.value = sel.value.filter((x) => x !== k) }
+const close = (k: string) => { userTouched.value = true; sel.value = sel.value.filter((x) => x !== k) }
 const dbl = (k: string) => { maxKey.value = maxKey.value === k ? '' : k }
 
 /* 全屏 */
@@ -112,8 +150,8 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
           <div class="dw-dh" @click="open[d.id] = !open[d.id]">
             <span class="ar" :class="{ o: open[d.id] }">▸</span>
             <a-checkbox :checked="devState(d.id) === 2" :indeterminate="devState(d.id) === 1" @click.stop @change="toggleDev(d.id)" />
-            <i class="st" :style="{ background: STATUS[d.status].c }" />
-            <span class="nm"><b>{{ d.name }}</b><small>{{ TYPE_META[d.type]?.label ?? '' }} · {{ d.area }}</small></span>
+            <i class="st" :style="{ background: STATUS[d.status]?.c ?? '#8EA6BE' }" />
+            <span class="nm"><b>{{ d.name }}</b><small>{{ TYPE_META[d.type]?.label ?? d.categoryName ?? '' }} · {{ d.area }}</small></span>
             <em>{{ chOf(d.id).length }}</em>
           </div>
           <div v-if="open[d.id]" class="dw-chs">
@@ -121,7 +159,7 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
           </div>
         </div>
       </div>
-      <div class="dw-foot"><a-button size="small" block :disabled="!sel.length" @click="sel = []">清空画面</a-button></div>
+      <div class="dw-foot"><a-button size="small" block :disabled="!sel.length" @click="userTouched = true; sel = []">清空画面</a-button></div>
     </div>
 
     <!-- 画面墙 -->
@@ -142,8 +180,8 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
           <div v-if="isFeat" class="dw-mainw">
             <div v-for="(c, i) in cells.slice(0, 1)" :key="c.key" class="dw-cell" :class="{ act: active === c.key, main: true }" @click="active = c.key" @dblclick="dbl(c.key)">
             <CamShot v-if="c.status === 'online'" :seed="c.seed" :ir="c.ir" fit />
-            <div v-else class="dw-off">{{ c.status === 'fault' ? '设备故障' : '设备离线' }}<small>无视频信号</small></div>
-            <div class="dw-hud"><span><i :style="{ background: STATUS[c.status].c }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + 1).padStart(2, '0') }}</em></div>
+            <div v-else class="dw-off">{{ STATUS[c.status]?.t ?? '离线' }}<small>无视频信号</small></div>
+            <div class="dw-hud"><span><i :style="{ background: STATUS[c.status]?.c ?? '#8EA6BE' }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + 1).padStart(2, '0') }}</em></div>
             <div class="dw-act" @click.stop @dblclick.stop>
               <a-tooltip title="设为主画面"><button type="button" @click="setMain(c.key)"><StarFilled v-if="featured && mainKey === c.key" /><StarOutlined v-else /></button></a-tooltip>
               <a-tooltip :title="maxKey ? '还原' : '单路放大'"><button type="button" @click="dbl(c.key)"><CompressOutlined v-if="maxKey" /><ExpandOutlined v-else /></button></a-tooltip>
@@ -154,8 +192,8 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
           <div class="dw-grid" :style="gridStyle">
             <div v-for="(c, i) in subs" :key="c.key" class="dw-cell" :class="{ act: active === c.key, main: false }" @click="active = c.key" @dblclick="dbl(c.key)">
             <CamShot v-if="c.status === 'online'" :seed="c.seed" :ir="c.ir" fit />
-            <div v-else class="dw-off">{{ c.status === 'fault' ? '设备故障' : '设备离线' }}<small>无视频信号</small></div>
-            <div class="dw-hud"><span><i :style="{ background: STATUS[c.status].c }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + (isFeat ? 2 : 1)).padStart(2, '0') }}</em></div>
+            <div v-else class="dw-off">{{ STATUS[c.status]?.t ?? '离线' }}<small>无视频信号</small></div>
+            <div class="dw-hud"><span><i :style="{ background: STATUS[c.status]?.c ?? '#8EA6BE' }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + (isFeat ? 2 : 1)).padStart(2, '0') }}</em></div>
             <div class="dw-act" @click.stop @dblclick.stop>
               <a-tooltip title="设为主画面"><button type="button" @click="setMain(c.key)"><StarFilled v-if="featured && mainKey === c.key" /><StarOutlined v-else /></button></a-tooltip>
               <a-tooltip :title="maxKey ? '还原' : '单路放大'"><button type="button" @click="dbl(c.key)"><CompressOutlined v-if="maxKey" /><ExpandOutlined v-else /></button></a-tooltip>

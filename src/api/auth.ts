@@ -52,6 +52,29 @@ export interface MeOut {
   unread_notifications: number
 }
 
+export interface NotificationOut {
+  id: number
+  category: string
+  title: string
+  content?: string | null
+  link?: string | null
+  is_read: boolean
+  created_at: string
+}
+
+export interface NotificationPage {
+  items: NotificationOut[]
+  total: number
+  page: number
+  size: number
+  pages: number
+}
+
+export interface WsTicketOut {
+  ticket: string
+  expires_in: number
+}
+
 export const authApi = {
   login: (data: LoginParams) => api.post<LoginOut>('/auth/login', data, { skipAuth: true }),
   logout: () => api.post<null>('/auth/logout'),
@@ -60,4 +83,10 @@ export const authApi = {
     api.post<Record<string, unknown>>('/auth/password', data),
   updatePreferences: (preferences: Record<string, unknown>) =>
     api.put<Record<string, unknown>>('/auth/preferences', { preferences }),
+  getNotifications: (params?: { unread_only?: boolean; page?: number; size?: number; sort?: string }) =>
+    api.get<NotificationPage>('/auth/notifications', params),
+  readNotifications: (data: { ids?: number[] | null; all?: boolean }) =>
+    api.post<Record<string, unknown>>('/auth/notifications/read', data),
+  wsTicket: () => api.post<WsTicketOut>('/auth/ws-ticket'),
 }
+

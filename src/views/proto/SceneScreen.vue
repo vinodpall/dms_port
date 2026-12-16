@@ -7,7 +7,58 @@ import LineChart from '@/components/proto/LineChart.vue'
 import ScenePlan from '@/components/proto/ScenePlan.vue'
 import { SCENE_STATUS, SCENE_TYPES, TYPE_COLOR, type PlanItem, type SceneStatus } from '@/mock/scenes'
 import { scenesApi, type BookingOut, type SceneEventOut, type SceneOut } from '@/api/scenes'
+import { wsClient } from '@/api/ws'
 import { pad } from '@/utils'
+
+interface ScreenSummary {
+  scene_total: number
+  scene_bookable: number
+  scene_in_use: number
+  total_area: number
+  total_capacity: number
+  device_total: number
+  device_online: number
+  bookings_today: number
+  usage_rate_today: number
+  facility_abnormal: number
+}
+
+interface ScreenUsageItem {
+  scene_id: number
+  scene_name: string
+  booked_minutes: number
+  open_minutes: number
+  rate: number
+}
+
+interface ScreenTrendItem {
+  date: string
+  bookings: number
+  hours: number
+}
+
+interface ScreenSiteItem {
+  id: number
+  code: string
+  name: string
+  type: string
+  status: string
+  site?: number[] | null
+  in_use: boolean
+  device_total: number
+  device_online: number
+  bookings_today: number
+}
+
+interface SceneScreenPayload {
+  summary?: ScreenSummary
+  usage?: ScreenUsageItem[]
+  today_bookings?: BookingOut[]
+  events?: SceneEventOut[]
+  trend?: ScreenTrendItem[]
+  site_plan?: ScreenSiteItem[]
+  videos?: unknown[]
+}
 
 document.title = '训练场实时态势 · 具身智能训练场'
 const router = useRouter()
@@ -16,42 +67,50 @@ const scale = ref(1)
 const fit = () => { scale.value = Math.min(window.innerWidth / 1920, window.innerHeight / 1080) }
 const now = ref(new Date())
 let t1 = 0, t2 = 0, t3 = 0
+let unsubEvents: (() => void) | null = null
 const evOff = ref(0)
 
 const scenes = ref<SceneOut[]>([])
-const screenData = ref<Record<string, unknown>>({})
+const screenData = ref<SceneScreenPayload>({})
 const rawEvents = ref<SceneEventOut[]>([])
 const todayBookings = ref<BookingOut[]>([])
 
-function todayStr() {
-  const d = new Date()
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+function fmtTime(v?: string | null) {
+  return v ? v.slice(0, 5) : '--:--'
 }
 
 async function loadAll() {
-  const td = todayStr()
-  const [scrRes, listRes, evRes, bkRes] = await Promise.allSettled([
-    scenesApi.screen(),
+  const [scrRes, listRes] = await Promise.allSettled([
+    scenesApi.screen(7),
     scenesApi.list({ size: 100 }),
-    scenesApi.events({ limit: 20 }),
-    scenesApi.calendarBookings({ date_from: td, date_to: td }),
   ])
-  if (scrRes.status === 'fulfilled' && scrRes.value) screenData.value = scrRes.value
+  if (scrRes.status === 'fulfilled' && scrRes.value) {
+    const scr = scrRes.value as unknown as SceneScreenPayload
+    screenData.value = scr
+    rawEvents.value = scr.events ?? []
+    todayBookings.value = scr.today_bookings ?? []
+  }
   if (listRes.status === 'fulfilled') scenes.value = listRes.value.items ?? []
-  if (evRes.status === 'fulfilled') rawEvents.value = evRes.value ?? []
-  if (bkRes.status === 'fulfilled') todayBookings.value = bkRes.value ?? []
 }
 
 onMounted(() => {
   fit(); window.addEventListener('resize', fit)
   loadAll()
+  unsubEvents = wsClient.subscribe('scene.events', () => {
+    loadAll()
+  })
   t1 = window.setInterval(() => (now.value = new Date()), 1000)
   t2 = window.setInterval(() => {
     if (rawEvents.value.length > 1) evOff.value = (evOff.value + 1) % rawEvents.value.length
   }, 2800)
   t3 = window.setInterval(loadAll, 30000)
 })
-onBeforeUnmount(() => { window.removeEventListener('resize', fit); clearInterval(t1); clearInterval(t2); clearInterval(t3) })
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', fit)
+  clearInterval(t1); clearInterval(t2); clearInterval(t3)
+  unsubEvents?.()
+  unsubEvents = null
+})
 
 const clock = computed(() => `${pad(now.value.getHours())}:${pad(now.value.getMinutes())}:${pad(now.value.getSeconds())}`)
 const dateStr = computed(() => { const d = now.value; return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} 星期${'日一二三四五六'[d.getDay()]}` })
@@ -68,25 +127,49 @@ const activeTodayBookings = computed(() =>
   todayBookings.value.filter((b) => b.status !== 'cancelled')
 )
 
+const siteItems = computed<ScreenSiteItem[]>(() => {
+  if (screenData.value.site_plan?.length) return screenData.value.site_plan
+  return scenes.value.map((s) => ({
+    id: s.id,
+    code: s.code,
+    name: s.name,
+    type: s.type,
+    status: s.status,
+    site: s.site ?? null,
+    in_use: false,
+    device_total: s.device_count,
+    device_online: s.device_count,
+    bookings_today: s.upcoming_bookings,
+  }))
+})
+
 const inUseMap = computed<Record<number, string>>(() => {
   const m: Record<number, string> = {}
   const curT = nowHHMM.value
+  for (const s of siteItems.value) {
+    if (s.in_use) m[s.id] = '使用中'
+  }
   for (const b of activeTodayBookings.value) {
-    if (b.status === 'confirmed' && b.time_start <= curT && curT <= b.time_end) {
+    const ts = fmtTime(b.time_start)
+    const te = fmtTime(b.time_end)
+    if (b.status === 'confirmed' && ts <= curT && curT <= te) {
       m[b.scene_id] = `${b.team}${b.purpose ? ' · ' + b.purpose : ''}`
     }
   }
   return m
 })
 
-const KPIS = computed(() => [
-  { l: '场景总数', v: scenes.value.length, u: '个' },
-  { l: '启用中', v: scenes.value.filter((s) => s.status === 'active').length, u: '个' },
-  { l: '使用中', v: Object.keys(inUseMap.value).length, u: '个' },
-  { l: '场地面积', v: scenes.value.reduce((a, s) => a + Number(s.area || 0), 0).toLocaleString('en-US'), u: 'm²' },
-  { l: '今日预约', v: activeTodayBookings.value.length, u: '场' },
-  { l: '设备总数', v: scenes.value.reduce((a, s) => a + Number(s.device_count || 0), 0), u: '台' },
-])
+const KPIS = computed(() => {
+  const sum = screenData.value.summary
+  return [
+    { l: '场景总数', v: sum?.scene_total ?? scenes.value.length, u: '个' },
+    { l: '可预约', v: sum?.scene_bookable ?? scenes.value.filter((s) => s.status === 'active' || s.status === 'trial').length, u: '个' },
+    { l: '使用中', v: sum?.scene_in_use ?? Object.keys(inUseMap.value).length, u: '个' },
+    { l: '场地面积', v: Number(sum?.total_area ?? scenes.value.reduce((a, s) => a + Number(s.area || 0), 0)).toLocaleString('en-US'), u: 'm²' },
+    { l: '今日预约', v: sum?.bookings_today ?? activeTodayBookings.value.length, u: '场' },
+    { l: '在线/总设备', v: `${sum?.device_online ?? 0}/${sum?.device_total ?? scenes.value.reduce((a, s) => a + Number(s.device_count || 0), 0)}`, u: '台' },
+  ]
+})
 
 const byType = computed(() => {
   const types = Array.from(new Set([...SCENE_TYPES, ...scenes.value.map((s) => s.type)]))
@@ -101,39 +184,26 @@ const byType = computed(() => {
 })
 
 const usage = computed(() => {
-  const active = scenes.value.filter((s) => s.status === 'active' || s.status === 'trial')
-  return active.slice(0, 7).map((s) => {
-    const bks = activeTodayBookings.value.filter((b) => b.scene_id === s.id)
-    const mins = bks.reduce((acc, b) => {
-      const [sh, sm] = b.time_start.split(':').map(Number)
-      const [eh, em] = b.time_end.split(':').map(Number)
-      return acc + Math.max(0, (eh * 60 + em) - (sh * 60 + sm))
-    }, 0)
-    const pct = Math.min(100, Math.round((mins / (12 * 60)) * 100))
-    return { name: s.name, v: pct, c: typeColor(s.type) }
-  })
+  const apiUsage = screenData.value.usage
+  if (apiUsage?.length) {
+    return apiUsage.slice(0, 7).map((u) => {
+      const sc = scenes.value.find((s) => s.id === u.scene_id)
+      const pct = Math.min(100, Math.round(Number(u.rate || 0) * 100))
+      return { name: u.scene_name, v: pct, c: typeColor(sc?.type) }
+    })
+  }
+  return []
 })
 
-const hours = Array.from({ length: 24 }, (_, i) => i)
-const trendLabels = hours.map((h) => (h % 3 === 0 ? pad(h) + ':00' : ''))
-const trendUse = computed(() =>
-  hours.map((h) => {
-    const hh = `${pad(h)}:00`
-    const hhEnd = `${pad(h)}:59`
-    return activeTodayBookings.value.filter((b) => b.time_start <= hhEnd && b.time_end >= hh).length
-  })
+const trendRows = computed(() => screenData.value.trend ?? [])
+const trendLabels = computed(() =>
+  trendRows.value.length ? trendRows.value.map((d) => d.date.slice(5)) : ['--'],
 )
-const trendDevices = computed(() =>
-  hours.map((h) => {
-    const hh = `${pad(h)}:00`
-    const hhEnd = `${pad(h)}:59`
-    const sids = new Set(activeTodayBookings.value.filter((b) => b.time_start <= hhEnd && b.time_end >= hh).map((b) => b.scene_id))
-    let total = 0
-    for (const sid of sids) {
-      total += Number(scenes.value.find((s) => s.id === sid)?.device_count || 1)
-    }
-    return total
-  })
+const trendBookings = computed(() =>
+  trendRows.value.length ? trendRows.value.map((d) => d.bookings) : [0],
+)
+const trendHours = computed(() =>
+  trendRows.value.length ? trendRows.value.map((d) => Number(d.hours || 0)) : [0],
 )
 
 const displayEvents = computed(() => {
@@ -148,7 +218,7 @@ const displayEvents = computed(() => {
   })
 })
 
-function siteOf(s: SceneOut, idx: number): [number, number, number, number] {
+function siteOf(s: Pick<ScreenSiteItem, 'site'>, idx: number): [number, number, number, number] {
   if (Array.isArray(s.site) && s.site.length === 4) {
     return [Number(s.site[0]), Number(s.site[1]), Number(s.site[2]), Number(s.site[3])]
   }
@@ -157,9 +227,9 @@ function siteOf(s: SceneOut, idx: number): [number, number, number, number] {
   return [4 + col * 30, 4 + row * 22, 26, 18]
 }
 
-function planOf(s: SceneOut): PlanItem[] {
-  const scPlan = (s as unknown as { plan?: PlanItem[] }).plan
-  if (Array.isArray(scPlan) && scPlan.length) return scPlan
+function planOf(s: { id: number; name: string }): PlanItem[] {
+  const full = scenes.value.find((x) => x.id === s.id) as (SceneOut & { plan?: PlanItem[] }) | undefined
+  if (Array.isArray(full?.plan) && full.plan.length) return full.plan
   return [{ k: 'zone', x: 8, y: 8, w: 144, h: 84, t: s.name }]
 }
 
@@ -170,9 +240,11 @@ const CAMS = computed(() =>
 const BOOK = computed(() => {
   const curT = nowHHMM.value
   return activeTodayBookings.value.slice(0, 7).map((b) => {
-    const st: 'done' | 'run' | 'wait' = b.time_end < curT ? 'done' : b.time_start <= curT ? 'run' : 'wait'
+    const ts = fmtTime(b.time_start)
+    const te = fmtTime(b.time_end)
+    const st: 'done' | 'run' | 'wait' = te < curT ? 'done' : ts <= curT ? 'run' : 'wait'
     const sName = b.scene_name || scenes.value.find((s) => s.id === b.scene_id)?.name || `#${b.scene_id}`
-    return { id: b.id, t: `${b.time_start}–${b.time_end}`, s: sName, team: b.team, st }
+    return { id: b.id, t: `${ts}–${te}`, s: sName, team: b.team, st }
   })
 })
 const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '#45E3A8' }, wait: { t: '待开始', c: '#2ED3E6' } } as const
@@ -196,7 +268,7 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
           <div class="ss-panel">
             <h3>场景类型分布</h3>
             <div class="ss-dev">
-              <DonutChart :data="byType" :size="170" :title="`${scenes.length}`" sub="场景总数" />
+              <DonutChart :data="byType" :size="170" :title="`${screenData.summary?.scene_total ?? scenes.length}`" sub="场景总数" />
               <ul class="ss-legend"><li v-for="t in byType" :key="t.label"><i :style="{ background: t.color }" />{{ t.label }}<b>{{ t.value }}<em> 个 · {{ t.area }} m²</em></b></li></ul>
             </div>
           </div>
@@ -215,23 +287,23 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
               <path d="M2 50 H158 M64 2 V88 M128 2 V88 M94 2 V50" stroke="#244064" stroke-width="2.4" fill="none" />
               <path d="M2 50 H158 M64 2 V88 M128 2 V88 M94 2 V50" stroke="#2ED3E6" stroke-opacity=".35" stroke-width=".25" stroke-dasharray="1.6 1.4" fill="none" />
               <g transform="translate(132 54)"><rect width="22" height="18" rx=".6" fill="#2ED3E6" fill-opacity=".08" stroke="#2ED3E6" stroke-opacity=".4" stroke-width=".3" /><rect x="3" y="3" width="7" height="5" fill="#2ED3E6" fill-opacity=".18" /><rect x="12" y="3" width="7" height="5" fill="#2ED3E6" fill-opacity=".18" /><rect x="3" y="10" width="16" height="5" fill="#2ED3E6" fill-opacity=".12" /><text x="11" y="20.6" text-anchor="middle" fill="#B6CADC" font-size="1.8">综合楼 · 监控中心</text></g>
-              <g v-for="(s, idx) in scenes" :key="s.id">
+              <g v-for="(s, idx) in siteItems" :key="s.id">
                 <ScenePlan nested :items="planOf(s)" :labels="false" :anim="!!inUseMap[s.id]" :dim="s.status !== 'active'" :x="siteOf(s, idx)[0]" :y="siteOf(s, idx)[1]" :width="siteOf(s, idx)[2]" :height="siteOf(s, idx)[3]" />
                 <rect :x="siteOf(s, idx)[0]" :y="siteOf(s, idx)[1]" :width="siteOf(s, idx)[2]" :height="siteOf(s, idx)[3]" fill="none" :stroke="inUseMap[s.id] ? '#45E3A8' : statusMeta(s.status).c" :stroke-width="inUseMap[s.id] ? .5 : .3" :stroke-opacity="inUseMap[s.id] ? 1 : .6">
                   <animate v-if="inUseMap[s.id]" attributeName="stroke-opacity" values="1;.35;1" dur="2.4s" repeatCount="indefinite" />
                 </rect>
               </g>
             </svg>
-            <div v-for="(s, idx) in scenes" :key="s.id" class="ss-tag" :class="{ on: inUseMap[s.id], [s.status]: true }" :style="{ left: (siteOf(s, idx)[0] / 1.6) + '%', top: (siteOf(s, idx)[1] / 0.9) + '%', '--c': typeColor(s.type) }">
-              <b>{{ s.name }}</b><span>{{ inUseMap[s.id] ?? statusMeta(s.status).t }}</span>
+            <div v-for="(s, idx) in siteItems" :key="s.id" class="ss-tag" :class="{ on: inUseMap[s.id], [s.status]: true }" :style="{ left: (siteOf(s, idx)[0] / 1.6) + '%', top: (siteOf(s, idx)[1] / 0.9) + '%', '--c': typeColor(s.type) }">
+              <b>{{ s.name }}</b><span>{{ inUseMap[s.id] ?? `${statusMeta(s.status).t} · ${s.device_online}/${s.device_total}台` }}</span>
             </div>
             <div class="ss-map-hd"><span>训练场总平面图</span><em>LIVE</em></div>
             <div class="ss-map-lg"><span><i style="background:#45E3A8" />使用中</span><span><i style="background:#2ED3E6" />空闲</span><span><i style="background:#FFC15C" />维护中</span><span><i style="background:#8EA6BE" />规划中</span></div>
             <i class="ss-c tl" /><i class="ss-c tr" /><i class="ss-c bl" /><i class="ss-c br" />
           </div>
           <div class="ss-panel ss-trend">
-            <h3>24h 场地使用趋势 <span class="ss-lg"><i style="background:#2ED3E6" />关联设备<i style="background:#45E3A8" />使用中场景</span></h3>
-            <LineChart :series="[{ name: '设备', color: '#2ED3E6', data: trendDevices }, { name: '场景', color: '#45E3A8', data: trendUse }]" :labels="trendLabels" :height="170" :min="0" :max="Math.max(8, ...trendDevices, ...trendUse)" />
+            <h3>近 7 日场地预约与使用趋势 <span class="ss-lg"><i style="background:#2ED3E6" />预约场次<i style="background:#45E3A8" />使用时长(h)</span></h3>
+            <LineChart :series="[{ name: '预约场次', color: '#2ED3E6', data: trendBookings }, { name: '使用时长', color: '#45E3A8', data: trendHours }]" :labels="trendLabels" :height="170" :min="0" :max="Math.max(8, ...trendBookings, ...trendHours)" />
           </div>
         </section>
 

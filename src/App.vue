@@ -6,6 +6,7 @@ import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import { buildTheme } from '@/theme'
 import { useSession } from '@/stores/session'
 import ToastHost from '@/components/ToastHost.vue'
+import PwdModal from '@/components/PwdModal.vue'
 
 const session = useSession()
 const router = useRouter()
@@ -42,6 +43,7 @@ onBeforeUnmount(() => {
       <div v-if="showBar" class="route-bar" role="progressbar" aria-label="页面加载中" />
       <router-view />
       <ToastHost />
+      <PwdModal />
     </a-app>
   </a-config-provider>
 </template>

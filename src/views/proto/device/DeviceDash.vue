@@ -3,45 +3,104 @@
 import { computed, onMounted, ref } from 'vue'
 import { RightOutlined } from '@ant-design/icons-vue'
 import DeviceGlyph from '@/components/proto/DeviceGlyph.vue'
-import { STATUSES, STATUS_META, TYPE_META, isOnline, type Device, type DeviceModel, type DeviceStatus, type DeviceType } from '@/models/device'
-import { fleet, modelOf } from './store'
+import { STATUSES, STATUS_META, TYPE_META, type Device, type DeviceStatus, type DeviceType } from '@/models/device'
+import { deviceOverview, fleet, modelOf } from './store'
 
 type Go = { type?: DeviceType; status?: DeviceStatus; model?: string; area?: string }
 const emit = defineEmits<{ open: [Device]; list: [Go]; models: [] }>()
 
 const all = computed(() => fleet.devices)
+const ov = computed(() => deviceOverview.value)
 const typeLabel = (t: DeviceType) => TYPE_META[t]?.label ?? t
 const typeColor = (t: DeviceType) => TYPE_META[t]?.color ?? '#2ED3E6'
 
 /* 总览条 */
-const vendors = computed(() => new Set(fleet.models.map((m) => m.vendor)).size)
-const typesN = computed(() => new Set(fleet.models.map((m) => m.type)).size)
-const SC: Record<DeviceStatus, string> = { online: '#2ED3E6', fault: '#FF7A7A', offline: '#4A6380' }
-const status = computed(() => STATUSES.map((s) => ({ s, n: all.value.filter((d) => d.status === s).length })))
+const totalCount = computed(() => ov.value?.total ?? all.value.length)
+const modelCount = computed(() => ov.value?.model_count ?? fleet.models.length)
+const vendors = computed(() => new Set(fleet.models.map((m) => m.vendor).filter((x) => x && x !== '—')).size || fleet.models.length)
+const typesN = computed(() => fleet.categories.length || new Set(fleet.models.map((m) => m.type)).size)
+const SC: Record<DeviceStatus, string> = { online: '#2ED3E6', fault: '#FF7A7A', maintenance: '#FFA940', offline: '#4A6380' }
+const status = computed(() =>
+  STATUSES.map((s) => ({
+    s,
+    n: ov.value?.by_status?.[s] ?? all.value.filter((d) => d.status === s).length,
+  })),
+)
 
 /* 型号库存：类型从数据动态汇总 */
 const tf = ref<DeviceType | 'all'>('all')
-const typeTabs = computed(() => [...new Set(fleet.models.map((m) => m.type))].map((t) => ({ t, n: all.value.filter((d) => d.type === t).length })))
-/** 柱状图：直接按型号，数量从多到少 */
-const bars = computed(() => fleet.models.filter((m) => tf.value === 'all' || m.type === tf.value)
-  .map((m) => ({ m, n: all.value.filter((d) => d.modelId === m.id).length })).sort((a, b) => b.n - a.n))
+const typeTabs = computed(() => {
+  if (ov.value?.by_category?.length) {
+    return ov.value.by_category.map((c) => ({ t: c.category, n: c.count }))
+  }
+  return [...new Set(fleet.models.map((m) => m.type))].map((t) => ({ t, n: all.value.filter((d) => d.type === t).length }))
+})
+
+/** 柱状图：优先取 overview.by_model */
+const bars = computed(() => {
+  if (ov.value?.by_model?.length) {
+    return ov.value.by_model
+      .filter((bm) => tf.value === 'all' || bm.category === tf.value)
+      .map((bm) => {
+        const mod = fleet.models.find((x) => x.numId === bm.id || x.id === String(bm.id))
+        return { id: String(bm.id), name: bm.name, vendor: mod?.vendor ?? '—', n: bm.count }
+      })
+      .sort((a, b) => b.n - a.n)
+  }
+  return fleet.models
+    .filter((m) => tf.value === 'all' || m.type === tf.value)
+    .map((m) => ({ id: m.id, name: m.name, vendor: m.vendor, n: m.deviceCount ?? all.value.filter((d) => d.modelId === m.id).length }))
+    .sort((a, b) => b.n - a.n)
+})
 const yMax = computed(() => { const mx = Math.max(1, ...bars.value.map((x) => x.n)); const st = mx <= 5 ? 1 : mx <= 10 ? 2 : 5; return Math.ceil((mx + 0.5) / st) * st })
 const ticks = computed(() => { const st = yMax.value <= 6 ? 1 : yMax.value <= 12 ? 2 : 5; const r = []; for (let v = 0; v <= yMax.value; v += st) r.push(v); return r })
 const grown = ref(false)
 onMounted(() => requestAnimationFrame(() => requestAnimationFrame(() => (grown.value = true))))
 
-/* 待处理：故障 > 离线 > 固件待升级（同型号最高版本为最新） */
-const ver = (v: string) => v.replace(/^v/, '').split('.').map(Number)
-const cmp = (a: string, b: string) => { const x = ver(a), y = ver(b); for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return 0 }
-const latest = (m: DeviceModel) => all.value.filter((d) => d.modelId === m.id).reduce((a, d) => (cmp(d.firmware, a) > 0 ? d.firmware : a), 'v0.0.0')
-const todo = computed(() => [
-  ...all.value.filter((d) => d.status === 'fault').map((d) => ({ d, lv: 'bad', tag: '故障', why: '待维修' })),
-  ...all.value.filter((d) => d.status === 'offline').map((d) => ({ d, lv: 'off', tag: '离线', why: d.lastSeen })),
-  ...all.value.filter((d) => { const m = modelOf(d); return m && d.firmware !== '—' && cmp(d.firmware, latest(m)) < 0 }).map((d) => ({ d, lv: 'warn', tag: '固件', why: `${d.firmware} → ${latest(modelOf(d)!)}` })),
-])
+/* 待处理：优先后端 pending，补足故障/维护/离线 */
+const todo = computed(() => {
+  if (ov.value?.pending?.length) {
+    return ov.value.pending.map((raw) => {
+      const dev = all.value.find((d) => d.numId === raw.id) ?? {
+        id: String(raw.id), numId: raw.id, code: raw.code, sn: raw.sn, name: raw.name,
+        type: raw.category || 'generic', modelId: String(raw.model_id), status: raw.status as DeviceStatus,
+        battery: Number(raw.battery ?? 0), ip: raw.ip || '—', area: raw.scene_name || raw.area || '—',
+        firmware: raw.firmware || '—', commissioned: '', lastSeen: '', tm: { speed: 0, latency: 0, x: 0, y: 0, yaw: 0 },
+      }
+      const tag = raw.status === 'fault' ? '故障' : raw.status === 'maintenance' ? '维护' : '离线'
+      const lv = raw.status === 'fault' ? 'bad' : raw.status === 'maintenance' ? 'warn' : 'off'
+      return { d: dev, modelName: raw.model_name || modelOf(dev)?.name || '', lv, tag, why: raw.last_seen_at?.slice(5, 16).replace('T', ' ') || '待关注' }
+    })
+  }
+  return [
+    ...all.value.filter((d) => d.status === 'fault').map((d) => ({ d, modelName: modelOf(d)?.name || '', lv: 'bad', tag: '故障', why: '待维修' })),
+    ...all.value.filter((d) => d.status === 'maintenance').map((d) => ({ d, modelName: modelOf(d)?.name || '', lv: 'warn', tag: '维护', why: '维护中' })),
+    ...all.value.filter((d) => d.status === 'offline').map((d) => ({ d, modelName: modelOf(d)?.name || '', lv: 'off', tag: '离线', why: d.lastSeen })),
+  ].slice(0, 12)
+})
 
 /* 最近入库 */
-const recent = computed(() => [...all.value].sort((a, b) => (a.commissioned < b.commissioned ? 1 : -1)).slice(0, 6))
+const recent = computed(() => {
+  if (ov.value?.recent?.length) {
+    return ov.value.recent.slice(0, 6).map((r) => {
+      const dev = all.value.find((d) => d.numId === r.id) ?? {
+        id: String(r.id), numId: r.id, code: r.code, sn: '', name: r.name, type: 'generic',
+        modelId: '', status: r.status as DeviceStatus, battery: 0, ip: '—', area: '—',
+        firmware: '—', commissioned: r.created_at?.slice(0, 10) || '—', lastSeen: '—', tm: { speed: 0, latency: 0, x: 0, y: 0, yaw: 0 },
+      }
+      return {
+        d: dev,
+        sub: [modelOf(dev)?.name, dev.area].filter(Boolean).join(' · ') || r.code,
+        date: r.created_at?.slice(0, 10) || dev.commissioned || '—',
+      }
+    })
+  }
+  return [...all.value].slice(0, 6).map((d) => ({
+    d,
+    sub: `${modelOf(d)?.name ?? '—'} · ${d.area}`,
+    date: d.commissioned,
+  }))
+})
 </script>
 
 <template>
@@ -49,13 +108,13 @@ const recent = computed(() => [...all.value].sort((a, b) => (a.commissioned < b.
 
   <section class="pp-panel ds-hero">
     <div class="nums">
-      <button type="button" @click="emit('list', {})"><b class="mono">{{ all.length }}</b><span>设备</span></button>
-      <button type="button" @click="emit('models')"><b class="mono">{{ fleet.models.length }}</b><span>型号</span></button>
+      <button type="button" @click="emit('list', {})"><b class="mono">{{ totalCount }}</b><span>设备</span></button>
+      <button type="button" @click="emit('models')"><b class="mono">{{ modelCount }}</b><span>型号</span></button>
       <div><b class="mono">{{ typesN }}</b><span>类型</span></div>
       <div><b class="mono">{{ vendors }}</b><span>厂商</span></div>
     </div>
     <div class="mix">
-      <div class="cap">设备状态</div>
+      <div class="cap">设备状态 <span v-if="ov" class="muted" style="margin-left:10px;font-weight:400">插件在线 {{ ov.plugin_online }} / {{ ov.plugin_count }}</span></div>
       <div class="bar"><i v-for="x in status" v-show="x.n" :key="x.s" :style="{ flexGrow: x.n, background: SC[x.s] }" /></div>
       <div class="legend">
         <button v-for="x in status" :key="x.s" type="button" :class="{ bad: x.s === 'fault' && x.n }" @click="emit('list', { status: x.s })">
@@ -78,10 +137,10 @@ const recent = computed(() => [...all.value].sort((a, b) => (a.commissioned < b.
         <div class="plot">
           <i v-for="v in ticks" :key="v" class="grid" :class="{ base: v === 0 }" :style="{ bottom: `calc(var(--xb) + (100% - var(--xb) - var(--pt)) * ${v / yMax})` }" />
           <div class="cols">
-            <a-tooltip v-for="x in bars" :key="x.m.id" :title="`${x.m.name} · ${x.m.vendor}：${x.n} 台`" :mouse-enter-delay="0.15">
-              <button type="button" class="col" @click="emit('list', { model: x.m.id })">
+            <a-tooltip v-for="x in bars" :key="x.id" :title="`${x.name} · ${x.vendor}：${x.n} 台`" :mouse-enter-delay="0.15">
+              <button type="button" class="col" @click="emit('list', { model: x.id })">
                 <div class="track"><div class="bar" :style="{ height: grown ? `${(x.n / yMax) * 100}%` : '0%' }"><b class="mono">{{ x.n }}</b></div></div>
-                <span class="lb"><em>{{ x.m.name }}</em></span>
+                <span class="lb"><em>{{ x.name }}</em></span>
               </button>
             </a-tooltip>
           </div>
@@ -94,7 +153,7 @@ const recent = computed(() => [...all.value].sort((a, b) => (a.commissioned < b.
         <div class="pp-panel-h"><h3>待处理</h3><span class="ds-cnt">{{ todo.length }}</span></div>
         <ul v-if="todo.length" class="ds-todo">
           <li v-for="x in todo" :key="x.d.id + x.tag" :class="x.lv" @click="emit('open', x.d)">
-            <em class="tag">{{ x.tag }}</em><b>{{ x.d.name }}</b><span class="muted">{{ modelOf(x.d)?.name }}</span><small class="mono">{{ x.why }}</small><RightOutlined class="go" />
+            <em class="tag">{{ x.tag }}</em><b>{{ x.d.name }}</b><span class="muted">{{ x.modelName }}</span><small class="mono">{{ x.why }}</small><RightOutlined class="go" />
           </li>
         </ul>
         <a-empty v-else description="暂无待处理设备" style="margin: auto" />
@@ -102,8 +161,8 @@ const recent = computed(() => [...all.value].sort((a, b) => (a.commissioned < b.
       <section class="pp-panel ds-new">
         <div class="pp-panel-h"><h3>最近入库</h3></div>
         <ul class="ds-todo">
-          <li v-for="d in recent" :key="d.id" @click="emit('open', d)">
-            <DeviceGlyph :type="d.type" :size="20" :color="typeColor(d.type)" /><b>{{ d.name }}</b><span class="muted">{{ modelOf(d)?.name }} · {{ d.area }}</span><small class="mono muted">{{ d.commissioned }}</small>
+          <li v-for="item in recent" :key="item.d.id" @click="emit('open', item.d)">
+            <DeviceGlyph :type="item.d.type" :size="20" :color="typeColor(item.d.type)" /><b>{{ item.d.name }}</b><span class="muted">{{ item.sub }}</span><small class="mono muted">{{ item.date }}</small>
           </li>
         </ul>
       </section>

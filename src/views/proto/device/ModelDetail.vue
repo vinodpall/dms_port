@@ -1,26 +1,68 @@
 <script setup lang="ts">
-/** 型号详情弹窗：图片 + 基本信息 + 设备数量 + 规格 */
-import { computed } from 'vue'
+/** 型号详情弹窗：展示型号规格、实时设备统计及插件描述（支持原始 vs 覆盖对比） */
+import { computed, ref, watch } from 'vue'
 import DeviceGlyph from '@/components/proto/DeviceGlyph.vue'
 import { STATUSES, STATUS_META, typeMeta, type DeviceModel } from '@/models/device'
 import CapTags from '@/components/plugin/CapTags.vue'
-import { descriptorOf, pluginOf } from '@/plugins/catalog'
+import { deviceModelsApi } from '@/api/devices'
+import { normalizeDescriptor, runtimeDescriptorOf, runtimePluginOf } from '@/plugins/runtime'
 import { GROUP_META } from '@/plugins/types'
-import { fleet } from './store'
+import { fleet, loadModelDescriptor } from './store'
 
 const props = defineProps<{ open: boolean; model: DeviceModel | null }>()
 const emit = defineEmits<{ 'update:open': [boolean]; edit: [DeviceModel] }>()
 
 const m = computed(() => props.model)
 const devs = computed(() => fleet.devices.filter((d) => d.modelId === m.value?.id))
-const desc = computed(() => descriptorOf(m.value?.id))
-const plugin = computed(() => pluginOf(desc.value.pluginId))
-const ctrlGroups = computed(() => [...new Set(desc.value.controls.map((c) => c.group))].map((g) => ({ g: GROUP_META[g]?.label ?? g, items: desc.value.controls.filter((c) => c.group === g).map((c) => c.label) })))
+const showRaw = ref(false)
+const rawDescData = ref<any>(null)
+
+watch(
+  () => [props.open, m.value?.numId, showRaw.value],
+  async ([open, numId, raw]) => {
+    if (!open || !numId) return
+    if (raw) {
+      try {
+        const res = await deviceModelsApi.descriptor(Number(numId), true)
+        rawDescData.value = normalizeDescriptor(res, m.value?.pluginId ?? '', {
+          code: m.value?.code || m.value?.id,
+          name: m.value?.name,
+          category: m.value?.type,
+        })
+      } catch { /* ignore */ }
+    } else {
+      rawDescData.value = null
+      loadModelDescriptor(Number(numId), false).catch(() => {})
+    }
+  },
+  { immediate: true },
+)
+
+const desc = computed(() =>
+  showRaw.value && rawDescData.value
+    ? rawDescData.value
+    : runtimeDescriptorOf(m.value?.code || m.value?.id),
+)
+const plugin = computed(() => runtimePluginOf(desc.value.pluginId || m.value?.pluginId))
+const ctrlGroups = computed(() =>
+  [...new Set(desc.value.controls.map((c: any) => c.group))].map((g: any) => ({
+    g: GROUP_META[g as keyof typeof GROUP_META]?.label ?? String(g),
+    items: desc.value.controls.filter((c: any) => c.group === g).map((c: any) => c.label),
+  })),
+)
 const volt = computed(() => (m.value?.voltMin != null || m.value?.voltMax != null ? `${m.value?.voltMin ?? '—'} ~ ${m.value?.voltMax ?? '—'} V` : '—'))
-const specs = computed(() => m.value ? [
-  ['最高速度', m.value.spec.speed], ['续航', m.value.spec.endurance], ['负载', m.value.spec.payload],
-  ['重量', m.value.spec.weight], ['工作电压', volt.value], ['尺寸', m.value.size ? `${m.value.size} mm` : ''],
-] : [])
+const specs = computed(() =>
+  m.value
+    ? [
+        ['最高速度', m.value.spec.speed],
+        ['续航', m.value.spec.endurance],
+        ['负载', m.value.spec.payload],
+        ['重量', m.value.spec.weight],
+        ['工作电压', volt.value],
+        ['尺寸', m.value.size ? `${m.value.size} mm` : ''],
+      ]
+    : [],
+)
 </script>
 
 <template>
@@ -29,11 +71,11 @@ const specs = computed(() => m.value ? [
       <div class="md-top">
         <div class="md-stage"><img v-if="m.image" :src="m.image" :alt="m.name" /><DeviceGlyph v-else :type="m.type" :size="80" :color="typeMeta(m.type).color" /></div>
         <div class="md-info">
-          <span class="md-type" :style="{ color: typeMeta(m.type).color }">{{ typeMeta(m.type).label }}</span>
+          <span class="md-type" :style="{ color: typeMeta(m.type).color }">{{ m.categoryName || typeMeta(m.type).label }}<template v-if="m.code"> · <span class="mono">{{ m.code }}</span></template></span>
           <h3>{{ m.name }}</h3>
           <p class="muted">{{ m.vendor }}</p>
           <div class="md-count">
-            <div><b>{{ devs.length }}</b><small>台设备</small></div>
+            <div><b>{{ m.deviceCount ?? devs.length }}</b><small>台设备</small></div>
             <ul><li v-for="s in STATUSES" :key="s"><a-badge :status="STATUS_META[s].badge" :text="STATUS_META[s].label" /><span class="mono">{{ devs.filter((d) => d.status === s).length }}</span></li></ul>
           </div>
           <div class="md-cams"><span class="muted">摄像头</span><a-tag v-for="c in m.cameras" :key="c" :bordered="false">{{ c }}</a-tag></div>
@@ -41,11 +83,16 @@ const specs = computed(() => m.value ? [
       </div>
       <h4>规格参数</h4>
       <dl class="md-spec"><div v-for="[k, v] in specs" :key="k"><dt>{{ k }}</dt><dd>{{ v && v !== '—' ? v : '—' }}</dd></div></dl>
-      <h4>接入插件与能力 <span v-if="plugin" class="md-plug">{{ plugin.name }} · v{{ plugin.version }} · {{ plugin.transport }}</span><span v-else class="md-plug warn">未关联插件</span></h4>
+      <h4>
+        接入插件与能力
+        <span v-if="plugin" class="md-plug">{{ plugin.name }} · v{{ plugin.version }} · {{ plugin.sdk }}</span>
+        <span v-else class="md-plug warn">未关联插件</span>
+        <span v-if="m.numId" style="float:right;font-weight:400;font-size:12px">原始描述 <a-switch v-model:checked="showRaw" size="small" /></span>
+      </h4>
       <div class="md-capbox">
         <CapTags :caps="desc.capabilities" />
         <div class="md-ctl"><div v-for="x in ctrlGroups" :key="x.g"><dt>{{ x.g }}</dt><dd>{{ x.items.join('、') }}</dd></div></div>
-        <p class="muted md-tl">上报字段：{{ desc.telemetry.map((f) => f.label).join('、') || '—' }}</p>
+        <p class="muted md-tl">上报字段：{{ desc.telemetry.map((f: any) => f.label).join('、') || '—' }}</p>
       </div>
       <div class="md-foot"><a-button @click="emit('update:open', false)">关闭</a-button><a-button type="primary" @click="emit('edit', m)">编辑型号</a-button></div>
     </div>

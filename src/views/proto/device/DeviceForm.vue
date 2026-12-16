@@ -2,108 +2,240 @@
 /** 新增 / 编辑设备 */
 import { computed, reactive, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
-import { STATUSES, STATUS_META, type Device, type DeviceStatus } from '@/models/device'
-import { descriptorOf, pluginOf } from '@/plugins/catalog'
-import { fleet, ipTaken, saveDevice, sceneAreaOptions, sceneAreas } from './store'
+import type { Device } from '@/models/device'
+import { devicesApi } from '@/api/devices'
+import { runtimeDescriptorOf, runtimePluginOf } from '@/plugins/runtime'
+import {
+  createDeviceItem, fleet, handleErr, loadModelDescriptor,
+  sceneAreaOptions, updateDeviceItem,
+} from './store'
 
 const props = defineProps<{ open: boolean; device?: Device | null }>()
 const emit = defineEmits<{ 'update:open': [boolean]; saved: [Device] }>()
 
 const blank = () => ({
-  modelId: undefined as string | undefined, name: '', sn: '', ip: '', publicIp: '', cams: '',
-  area: sceneAreas.value[0] ?? '', status: 'offline' as DeviceStatus, remark: '',
+  modelId: undefined as string | undefined,
+  name: '',
+  sn: '',
+  ip: '',
+  publicIp: '',
+  cams: '',
+  sceneId: undefined as number | undefined,
+  area: '',
+  firmware: '',
+  entryDate: '',
+  remark: '',
 })
 const f = reactive(blank())
 const formRef = ref()
+const submitting = ref(false)
 const editing = computed(() => !!props.device)
+const editVersion = ref<number | undefined>(undefined)
+const existingConn = ref<Record<string, any>>({})
 
-watch(() => props.open, (v) => {
-  if (!v) return
-  const d = props.device
-  Object.assign(f, d ? {
-    modelId: d.modelId, name: d.name, sn: d.sn, ip: d.ip, publicIp: d.publicIp ?? '', cams: (d.cameraIps ?? []).join('; '),
-    area: d.area, status: d.status, remark: d.remark ?? '',
-  } : blank())
-  formRef.value?.clearValidate()
-})
-
-/** 接入参数：由型号对应插件的 descriptor.connection 动态生成 */
-const desc = computed(() => descriptorOf(f.modelId))
-const plugin = computed(() => pluginOf(desc.value.pluginId))
-const connFields = computed(() => (f.modelId ? desc.value.connection.filter((c) => !['ip', 'host'].includes(c.key)) : []))
+const desc = computed(() => runtimeDescriptorOf(f.modelId))
+const plugin = computed(() => runtimePluginOf(desc.value.pluginId))
+const connFields = computed(() => (f.modelId ? desc.value.connection : []))
 const conn = reactive<Record<string, string | number | undefined>>({})
-watch(() => [f.modelId, props.open], () => {
+
+function applyConnDefaults() {
   Object.keys(conn).forEach((k) => delete conn[k])
-  connFields.value.forEach((c) => { conn[c.key] = props.device?.modelId === f.modelId ? props.device?.conn?.[c.key] ?? c.default : c.default })
-})
-const modelOptions = computed(() => fleet.models.map((m) => ({ value: m.id, label: `${m.name}（${m.vendor}）` })))
+  connFields.value.forEach((c) => {
+    const prev = props.device?.modelId === f.modelId ? existingConn.value[c.key] ?? props.device?.conn?.[c.key] : undefined
+    conn[c.key] = prev !== undefined ? prev : c.default
+  })
+}
+
+watch(
+  () => props.open,
+  async (v) => {
+    if (!v) return
+    const d = props.device
+    existingConn.value = {}
+    editVersion.value = d?.version
+    Object.assign(
+      f,
+      d
+        ? {
+            modelId: d.modelId,
+            name: d.name,
+            sn: d.sn,
+            ip: d.ip === '—' ? '' : d.ip,
+            publicIp: d.publicIp ?? '',
+            cams: (d.cameraIps ?? []).join('; '),
+            sceneId: d.sceneId ?? undefined,
+            area: d.area === '未分配' ? '' : d.area,
+            firmware: d.firmware === '—' ? '' : d.firmware,
+            entryDate: d.commissioned === '—' ? '' : d.commissioned,
+            remark: d.remark ?? '',
+          }
+        : blank(),
+    )
+    formRef.value?.clearValidate()
+
+    if (d?.numId) {
+      try {
+        const detail = await devicesApi.get(d.numId)
+        editVersion.value = detail.version
+        existingConn.value = detail.connection ?? {}
+        f.sceneId = detail.scene_id ?? undefined
+        f.area = detail.area ?? ''
+      } catch { /* ignore */ }
+    }
+    if (f.modelId) {
+      await loadModelDescriptor(Number(f.modelId)).catch(() => {})
+    }
+    applyConnDefaults()
+  },
+)
+
+watch(
+  () => f.modelId,
+  async (id) => {
+    if (!props.open || !id) return
+    await loadModelDescriptor(Number(id)).catch(() => {})
+    applyConnDefaults()
+  },
+)
+
+const modelOptions = computed(() =>
+  fleet.models.map((m) => ({ value: m.id, label: `${m.name}${m.code ? ` (${m.code})` : ''} · ${m.vendor}` })),
+)
 
 const IP_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
-/** 相机地址：IP 或 rtsp 等流地址，支持中英文分号分隔 */
-const splitCams = (v: string) => v.split(/[;；]/).map((x) => x.trim()).filter(Boolean)
 const rules = {
   modelId: [{ required: true, message: '请选择型号' }],
   name: [{ required: true, message: '请输入设备名称' }],
   sn: [{ required: true, message: '请输入序列号' }],
-  ip: [{ required: true, validator: async (_: unknown, v: string) => {
-    if (!v) throw new Error('请输入内网 IP')
-    if (!IP_RE.test(v)) throw new Error('IP 格式不正确')
-    if (ipTaken(v, props.device?.id)) throw new Error('该 IP 已被其他设备占用')
-  } }],
+  ip: [{ validator: async (_: unknown, v: string) => { if (v && !IP_RE.test(v)) throw new Error('IP 格式不正确') } }],
   publicIp: [{ validator: async (_: unknown, v: string) => { if (v && !IP_RE.test(v)) throw new Error('IP 格式不正确') } }],
 }
 
 async function submit() {
   await formRef.value.validate()
-  const miss = connFields.value.find((c) => c.required && (conn[c.key] == null || conn[c.key] === ''))
-  if (miss) { message.warning(`请填写接入参数「${miss.label}」`); return }
-  const m = fleet.models.find((x) => x.id === f.modelId)!
-  const base = props.device
-  const { cams, ...rest } = f
-  const v = { ...rest, modelId: m.id, type: m.type, publicIp: f.publicIp || undefined, cameraIps: splitCams(cams), remark: f.remark || undefined, conn: Object.fromEntries(Object.entries(conn).filter(([, x]) => x != null && x !== '')) as Record<string, string | number> }
-  const d: Device = base
-    ? { ...base, ...v }
-    : { id: `D-${Date.now().toString(36).toUpperCase()}`, ...v,
-        battery: f.status === 'offline' ? 0 : 100, firmware: '—', commissioned: new Date().toISOString().slice(0, 10), lastSeen: f.status === 'offline' ? '未接入' : '刚刚',
-        tm: { speed: 0, latency: 0, x: 0, y: 0, yaw: 0 } }
-  saveDevice(d)
-  message.success(base ? '已保存' : '设备已添加')
-  emit('saved', d)
-  emit('update:open', false)
+  const miss = connFields.value.find(
+    (c) => c.required && !editing.value && (conn[c.key] == null || conn[c.key] === ''),
+  )
+  if (miss) {
+    message.warning(`请填写接入参数「${miss.label}」`)
+    return
+  }
+
+  const connPayload: Record<string, unknown> = {}
+  for (const c of connFields.value) {
+    const val = conn[c.key]
+    if (c.type === 'password' && editing.value && (val === '******' || val === '' || val == null)) {
+      continue
+    }
+    if (val != null && val !== '') connPayload[c.key] = val
+  }
+
+  const sceneObj = fleet.scenes.find((s) => s.id === f.sceneId)
+  const areaVal = f.area.trim() || sceneObj?.name || null
+
+  submitting.value = true
+  try {
+    let saved: Device
+    if (props.device?.numId) {
+      saved = await updateDeviceItem(props.device.numId, {
+        model_id: Number(f.modelId),
+        name: f.name.trim(),
+        sn: f.sn.trim(),
+        ip: f.ip.trim() || null,
+        ext_ip: f.publicIp.trim() || null,
+        camera_url: f.cams.trim() || null,
+        scene_id: f.sceneId ?? null,
+        area: areaVal,
+        firmware: f.firmware.trim() || null,
+        entry_date: f.entryDate || null,
+        remark: f.remark.trim() || null,
+        connection: Object.keys(connPayload).length ? connPayload : undefined,
+        version: editVersion.value,
+      })
+      message.success('设备信息已保存')
+    } else {
+      saved = await createDeviceItem({
+        model_id: Number(f.modelId),
+        name: f.name.trim(),
+        sn: f.sn.trim(),
+        ip: f.ip.trim() || null,
+        ext_ip: f.publicIp.trim() || null,
+        camera_url: f.cams.trim() || null,
+        scene_id: f.sceneId ?? null,
+        area: areaVal,
+        firmware: f.firmware.trim() || null,
+        entry_date: f.entryDate || null,
+        remark: f.remark.trim() || null,
+        connection: connPayload,
+      })
+      message.success('设备已添加')
+    }
+    emit('saved', saved)
+    emit('update:open', false)
+  } catch (e) {
+    handleErr(e, '保存设备失败')
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
 <template>
-  <a-modal :open="open" :title="editing ? '编辑设备' : '新增设备'" :width="560" :ok-text="editing ? '保存' : '添加'" @ok="submit" @cancel="emit('update:open', false)">
+  <a-modal
+    :open="open"
+    :title="editing ? '编辑设备' : '新增设备'"
+    :width="580"
+    :ok-text="editing ? '保存' : '添加'"
+    :confirm-loading="submitting"
+    @ok="submit"
+    @cancel="emit('update:open', false)"
+  >
     <a-form ref="formRef" :model="f" :rules="rules" layout="vertical" style="margin-top: 12px">
-      <a-form-item label="型号" name="modelId"><a-select v-model:value="f.modelId" placeholder="选择设备型号" :options="modelOptions" show-search option-filter-prop="label" /></a-form-item>
+      <a-form-item label="型号" name="modelId">
+        <a-select v-model:value="f.modelId" placeholder="选择设备型号" :options="modelOptions" show-search option-filter-prop="label" />
+      </a-form-item>
       <a-row :gutter="16">
-        <a-col :span="12"><a-form-item label="设备名称" name="name"><a-input v-model:value="f.name" placeholder="如：机器狗-15" /></a-form-item></a-col>
+        <a-col :span="12"><a-form-item label="设备名称" name="name"><a-input v-model:value="f.name" placeholder="如：巡检机器狗-01" /></a-form-item></a-col>
         <a-col :span="12"><a-form-item label="序列号" name="sn"><a-input v-model:value="f.sn" placeholder="设备铭牌序列号" /></a-form-item></a-col>
         <a-col :span="12"><a-form-item label="内网 IP" name="ip"><a-input v-model:value="f.ip" placeholder="如：10.20.1.15" /></a-form-item></a-col>
         <a-col :span="12"><a-form-item label="外网 IP" name="publicIp"><a-input v-model:value="f.publicIp" placeholder="选填" /></a-form-item></a-col>
       </a-row>
+
       <div v-if="f.modelId" class="df-conn">
-        <div class="df-conn-h"><b>接入参数</b><span class="muted">{{ plugin ? `${plugin.name} · ${plugin.transport}` : '该型号无接入插件，仅登记档案' }}</span>
-          <a-tag v-if="plugin && plugin.status !== 'running'" color="warning" :bordered="false">插件{{ plugin.status === 'error' ? '异常' : '未运行' }}</a-tag></div>
+        <div class="df-conn-h">
+          <b>接入参数</b>
+          <span class="muted">{{ plugin ? `${plugin.name} · ${plugin.transport}` : '该型号无接入插件，仅登记档案' }}</span>
+          <a-tag v-if="plugin && plugin.status !== 'running'" color="warning" :bordered="false">插件离线</a-tag>
+        </div>
         <a-row v-if="connFields.length" :gutter="12">
-          <a-col v-for="c in connFields" :key="c.key" :span="12"><a-form-item :label="c.label" :required="c.required">
-            <a-select v-if="c.type === 'enum'" v-model:value="conn[c.key]" :options="Object.entries(c.options ?? {}).map(([value, label]) => ({ value, label }))" />
-            <a-input-number v-else-if="c.type === 'number'" v-model:value="conn[c.key] as number" style="width: 100%" :placeholder="c.placeholder" />
-            <a-input-password v-else-if="c.type === 'password'" v-model:value="conn[c.key] as string" :placeholder="c.placeholder ?? '请输入'" />
-            <a-input v-else v-model:value="conn[c.key] as string" :placeholder="c.placeholder ?? '请输入'" />
-          </a-form-item></a-col>
+          <a-col v-for="c in connFields" :key="c.key" :span="12">
+            <a-form-item :label="c.label" :required="c.required && !editing">
+              <a-select v-if="c.type === 'enum'" v-model:value="conn[c.key]" :options="Object.entries(c.options ?? {}).map(([value, label]) => ({ value, label }))" />
+              <a-input-number v-else-if="c.type === 'number'" v-model:value="conn[c.key] as number" style="width: 100%" :placeholder="c.placeholder" />
+              <a-input-password v-else-if="c.type === 'password'" v-model:value="conn[c.key] as string" :placeholder="editing ? '保持原密码请勿改动' : (c.placeholder ?? '请输入')" />
+              <a-input v-else v-model:value="conn[c.key] as string" :placeholder="c.placeholder ?? '请输入'" />
+            </a-form-item>
+          </a-col>
         </a-row>
         <p v-else class="muted df-none">该插件无需额外接入参数</p>
       </div>
+
       <a-form-item label="相机地址" name="cams" extra="填写 IP 或 rtsp 流地址，多个用分号 ; 分隔">
         <a-input v-model:value="f.cams" placeholder="如：10.20.1.101; rtsp://10.20.1.102/live" />
       </a-form-item>
       <a-row :gutter="16">
-        <a-col :span="12"><a-form-item label="所属区域"><a-select v-model:value="f.area" placeholder="选择所属区域" :options="sceneAreaOptions" /></a-form-item></a-col>
-        <a-col :span="12"><a-form-item label="状态">
-          <a-radio-group v-model:value="f.status" button-style="solid" class="df-st"><a-radio-button v-for="s in STATUSES" :key="s" :value="s">{{ STATUS_META[s].label }}</a-radio-button></a-radio-group>
-        </a-form-item></a-col>
+        <a-col :span="12">
+          <a-form-item label="所属场景">
+            <a-select v-model:value="f.sceneId" allow-clear placeholder="选择关联场景" :options="sceneAreaOptions" />
+          </a-form-item>
+        </a-col>
+        <a-col :span="12">
+          <a-form-item label="所在区域说明">
+            <a-input v-model:value="f.area" placeholder="如：A区走廊（不填默认使用场景名）" />
+          </a-form-item>
+        </a-col>
+        <a-col :span="12"><a-form-item label="固件版本"><a-input v-model:value="f.firmware" placeholder="如：v1.2.0" /></a-form-item></a-col>
+        <a-col :span="12"><a-form-item label="入场日期"><a-date-picker v-model:value="f.entryDate" value-format="YYYY-MM-DD" style="width: 100%" /></a-form-item></a-col>
       </a-row>
       <a-form-item label="备注" style="margin-bottom: 0"><a-textarea v-model:value="f.remark" :rows="2" placeholder="选填" /></a-form-item>
     </a-form>
@@ -114,5 +246,4 @@ async function submit() {
 .df-conn { margin: -4px 0 18px; padding: 12px 14px 0; border: 1px dashed var(--line); border-radius: 6px; background: rgba(46,211,230,.03); }
 .df-conn-h { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 12.5px; } .df-conn-h b { color: var(--title); font-weight: 600; }
 .df-conn :deep(.ant-form-item) { margin-bottom: 12px; } .df-none { margin: 0 0 12px; font-size: 12px; }
-.df-st { display: flex; } .df-st :deep(.ant-radio-button-wrapper) { flex: 1; text-align: center; }
 </style>

@@ -142,6 +142,49 @@ export async function request<T = unknown>(endpoint: string, options: RequestOpt
   return result.data
 }
 
+export async function downloadBlob(endpoint: string, params?: Record<string, unknown>): Promise<Blob> {
+  const url = buildApiUrl(endpoint, params)
+  const headers = new Headers()
+  const token = getToken()
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
+  let res: Response
+  try {
+    res = await fetch(url, { method: 'GET', headers })
+  } catch (e) {
+    throw new ApiError('网络请求失败，请检查后端服务连接', -1, e)
+  }
+  if (res.status === 401) {
+    handleUnauthorized('登录已过期，请重新登录')
+  }
+  if (!res.ok) {
+    let errMsg = `下载失败: HTTP ${res.status}`
+    let errCode = res.status
+    try {
+      const errJson = await res.json()
+      if (typeof errJson.code === 'number') errCode = errJson.code
+      if (errJson.message) errMsg = errJson.message
+    } catch { /* ignore */ }
+    throw new ApiError(errMsg, errCode)
+  }
+  return res.blob()
+}
+
+export async function uploadForm<T = unknown>(
+  endpoint: string,
+  formData: FormData,
+  params?: Record<string, unknown>,
+  options: Omit<RequestOptions, 'body' | 'method' | 'params'> = {},
+): Promise<T> {
+  return request<T>(endpoint, {
+    ...options,
+    method: 'POST',
+    params,
+    body: formData,
+  })
+}
+
 export const api = {
   get: <T = unknown>(url: string, params?: Record<string, unknown>, options?: RequestOptions) =>
     request<T>(url, { method: 'GET', params, ...options }),
@@ -159,4 +202,7 @@ export const api = {
     }),
   del: <T = unknown>(url: string, options?: RequestOptions) =>
     request<T>(url, { method: 'DELETE', ...options }),
+  download: downloadBlob,
+  upload: uploadForm,
 }
+

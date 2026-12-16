@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { ROLES, type RoleKey } from '@/constants'
-import { authApi, type LoginOut, type MeOut, type RoleBrief, type UserBrief } from '@/api/auth'
+import { authApi, type LoginOut, type MeOut, type MeUser, type RoleBrief, type UserBrief } from '@/api/auth'
 import { ApiError, PROFILE_KEY, getToken, removeToken, setToken } from '@/api/client'
+import { wsClient } from '@/api/ws'
 import { lsGet, lsSet } from '@/utils'
 
 interface StoredProfile {
@@ -12,6 +13,7 @@ interface StoredProfile {
   pages: string[]
   actions: string[]
   is_all?: boolean
+  must_reset_pwd?: boolean
 }
 
 function loadProfile(): StoredProfile | null {
@@ -37,6 +39,7 @@ export const useSession = defineStore('session', () => {
   const profile = ref<StoredProfile | null>(cached)
   const authed = ref<boolean>(!!getToken())
   const role = ref<RoleKey>(mapRoleKey(cached?.role?.code))
+  const mustResetPwd = ref<boolean>(!!cached?.must_reset_pwd)
 
   // 赛博风格固定为深色模式
   const dark = computed(() => true)
@@ -60,7 +63,10 @@ export const useSession = defineStore('session', () => {
     document.documentElement.setAttribute('data-skin', 'cyber')
   }, { immediate: true })
 
-  function applyAuth(data: Pick<LoginOut | MeOut, 'user' | 'role' | 'roles' | 'pages' | 'actions'> & { is_all?: boolean }) {
+  function applyAuth(data: Pick<LoginOut | MeOut, 'user' | 'role' | 'roles' | 'pages' | 'actions'> & { is_all?: boolean; must_reset_pwd?: boolean }) {
+    const mustReset = 'must_reset_pwd' in data && data.must_reset_pwd !== undefined
+      ? !!data.must_reset_pwd
+      : !!(data.user as Partial<MeUser>).must_reset_pwd
     const next: StoredProfile = {
       user: data.user,
       role: data.role,
@@ -68,11 +74,22 @@ export const useSession = defineStore('session', () => {
       pages: data.pages ?? [],
       actions: data.actions ?? [],
       is_all: data.is_all,
+      must_reset_pwd: mustReset,
     }
     profile.value = next
     role.value = mapRoleKey(data.role?.code)
+    mustResetPwd.value = mustReset
     authed.value = true
     lsSet(PROFILE_KEY, JSON.stringify(next))
+  }
+
+  function clearMustResetPwd() {
+    mustResetPwd.value = false
+    if (profile.value) {
+      const next = { ...profile.value, must_reset_pwd: false }
+      profile.value = next
+      lsSet(PROFILE_KEY, JSON.stringify(next))
+    }
   }
 
   async function login(u: string, pwd: string, remember: boolean): Promise<string | null> {
@@ -91,6 +108,7 @@ export const useSession = defineStore('session', () => {
     if (!getToken()) {
       authed.value = false
       profile.value = null
+      mustResetPwd.value = false
       return false
     }
     try {
@@ -103,8 +121,10 @@ export const useSession = defineStore('session', () => {
   }
 
   function clearSession() {
+    wsClient.disconnect()
     authed.value = false
     profile.value = null
+    mustResetPwd.value = false
     removeToken()
     lsSet('portal-auth', '')
   }
@@ -116,5 +136,5 @@ export const useSession = defineStore('session', () => {
     clearSession()
   }
 
-  return { role, authed, user, roles, pages, actions, login, logout, clearSession, refreshMe, dark, info }
+  return { role, authed, mustResetPwd, user, roles, pages, actions, login, logout, clearSession, refreshMe, clearMustResetPwd, dark, info }
 })

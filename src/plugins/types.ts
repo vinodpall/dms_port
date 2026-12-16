@@ -86,7 +86,7 @@ export interface Descriptor {
   controls: ControlDef[]
   video?: { key: string; label: string; ir?: boolean }[]
   navigation?: { mapType: 'grid2d' | 'pointcloud' | 'gps'; supports: string[] }
-  task?: { types: string[]; pointActions: string[] }
+  task?: { types: string[]; pointActions: string[]; pointParams?: ParamDef[] }
   connection: ConnField[]
 }
 
@@ -107,7 +107,7 @@ export interface PluginInfo {
   models: string[]
 }
 
-export type DeviceRunStatus = 'idle' | 'running' | 'charging' | 'fault' | 'offline'
+export type DeviceRunStatus = 'idle' | 'running' | 'charging' | 'fault' | 'offline' | 'maintenance' | string
 export interface ControlState { enabled: boolean; reason?: string }
 export interface Fault { code: string; level: 'info' | 'warn' | 'error'; message: string }
 
@@ -116,9 +116,13 @@ export interface DeviceState {
   ts: number
   online: boolean
   status: DeviceRunStatus
+  mode?: string
   values: Record<string, any>
+  controlValues?: Record<string, any>
   controls: Record<string, ControlState>
   faults: Fault[]
+  nav?: Record<string, any> | null
+  task?: Record<string, any> | null
 }
 
 export type CmdStatus = 'accepted' | 'running' | 'succeeded' | 'failed' | 'timeout'

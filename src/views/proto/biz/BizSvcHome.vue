@@ -9,26 +9,28 @@ import ChessBoard from '@/components/plugin/ChessBoard.vue'
 import CmdList from '@/components/plugin/CmdList.vue'
 import LogList from '@/components/plugin/LogList.vue'
 import CapTags from '@/components/plugin/CapTags.vue'
-import { KIND_META } from '@/mock/biz'
-import { pluginOf } from '@/plugins/catalog'
-import { busyOf, stateOf } from '@/plugins/runtime'
-import { robot, desc, hasCap } from './store'
+import { busyOf, runtimePluginOf, stateOf } from '@/plugins/runtime'
+import { curDevice, curId, desc, glyphOfCategory, hasCap, home, isOnline } from './store'
 
-const st = computed(() => stateOf(robot.value.id))
-const on = computed(() => robot.value.online && !!st.value?.online)
-const busy = computed(() => busyOf(robot.value.id))
-const plugin = computed(() => pluginOf(desc.value.pluginId))
-const cams = computed(() => desc.value.video ?? [])
+const st = computed(() => stateOf(curId.value))
+const on = computed(() => isOnline.value && !!st.value?.online)
+const busy = computed(() => busyOf(curId.value))
+const plugin = computed(() => runtimePluginOf(curDevice.value?.plugin_id || desc.value.pluginId))
+const cams = computed(() => (home.value?.video?.length ? home.value.video : (desc.value.video ?? [])))
 const cam = ref(0)
 const chess = computed(() => hasCap('custom:chess'))
+const glyph = computed(() => glyphOfCategory(curDevice.value?.category || desc.value.model.category))
 const status = computed(() =>
-  !on.value ? { t: '离线', c: '#8EA6BE' }
-  : st.value?.status === 'fault' ? { t: '故障', c: '#FF6B6B' }
-  : busy.value ? { t: '执行中', c: '#26C6DA' }
-  : { t: '空闲待命', c: '#45E3A8' }
+  !on.value
+    ? { t: '离线', c: '#8EA6BE' }
+    : st.value?.status === 'fault'
+      ? { t: '故障', c: '#FF6B6B' }
+      : busy.value
+        ? { t: '执行中', c: '#26C6DA' }
+        : { t: '空闲待命', c: '#45E3A8' },
 )
 const kpis = computed(() =>
-  desc.value.telemetry.filter((f) => f.display.includes('kpi') && f.type !== 'pose2d').length
+  desc.value.telemetry.filter((f) => f.display.includes('kpi') && f.type !== 'pose2d').length,
 )
 const tab = ref<'cmd' | 'log'>('cmd')
 </script>
@@ -47,7 +49,7 @@ const tab = ref<'cmd' | 'log'>('cmd')
             </div>
           </div>
           <div class="sh-screen">
-            <CamShot v-if="on" :seed="cam + robot.id.length * 5" :ir="cams[cam]?.ir" />
+            <CamShot v-if="on" :seed="cam + curId.length * 5" :ir="cams[cam]?.ir" />
             <div v-else class="sh-empty">设备离线，暂无画面</div>
             <span v-if="on" class="sh-live"><i />LIVE · {{ cams[cam]?.label }}</span>
           </div>
@@ -64,25 +66,25 @@ const tab = ref<'cmd' | 'log'>('cmd')
           <span class="r muted sh-hint">点击卡片下发指令，带参数的技能会先弹出参数表单</span>
         </div>
         <div class="sh-ctl">
-          <ControlPanel :device-id="robot.id" :desc="desc" scope="biz" variant="cards" :cols="cams.length || chess ? 4 : 3" />
+          <ControlPanel :device-id="curId" :desc="desc" scope="biz" variant="cards" :cols="cams.length || chess ? 4 : 3" />
         </div>
       </section>
     </div>
 
     <aside class="sh-side">
       <section class="pp-panel sh-hero">
-        <span class="sh-ic" :style="{ '--c': KIND_META[robot.kind].c }">
-          <DeviceGlyph :type="KIND_META[robot.kind].glyph" :size="40" :color="KIND_META[robot.kind].c" />
+        <span class="sh-ic" :style="{ '--c': glyph.c }">
+          <DeviceGlyph :type="glyph.glyph" :size="40" :color="glyph.c" />
         </span>
         <div class="sh-ht">
-          <b>{{ robot.name }}</b>
-          <small class="muted mono">{{ robot.id }} · {{ robot.ip }}</small>
+          <b>{{ curDevice?.name || '—' }}</b>
+          <small class="muted mono">{{ curDevice?.code }} · {{ curDevice?.ip || '—' }}</small>
           <span class="sh-st" :style="{ '--c': status.c }"><i />{{ status.t }}</span>
         </div>
         <div v-if="busy" class="sh-busy"><LoadingOutlined /> 正在执行「{{ busy.label }}」</div>
         <div class="sh-meta">
-          <span><em>位置</em>{{ robot.site }}</span>
-          <span><em>插件</em>{{ plugin?.name ?? '—' }}</span>
+          <span><em>位置</em>{{ curDevice?.scene_name || curDevice?.area || '—' }}</span>
+          <span><em>插件</em>{{ plugin?.name ?? curDevice?.plugin_id ?? '—' }}</span>
         </div>
         <CapTags :caps="desc.capabilities" scope="biz" small class="sh-caps" />
       </section>
@@ -100,8 +102,8 @@ const tab = ref<'cmd' | 'log'>('cmd')
           </a-radio-group>
         </div>
         <div class="sh-list">
-          <CmdList v-if="tab === 'cmd'" :device-id="robot.id" :limit="12" />
-          <LogList v-else :device-id="robot.id" :limit="12" :filter="false" />
+          <CmdList v-if="tab === 'cmd'" :device-id="curId" :limit="12" />
+          <LogList v-else :device-id="curId" :limit="12" :filter="false" />
         </div>
       </section>
     </aside>

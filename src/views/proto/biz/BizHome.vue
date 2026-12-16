@@ -1,145 +1,257 @@
 <script setup lang="ts">
-/** 首页：对齐 robot_web Home.vue 三栏结构 —— 左 视频/任务统计 · 中 地图/实时警情 · 右 状态/控制/任务下发 */
+/** 首页：左 视频/任务统计 · 中 地图/实时警情 · 右 状态/控制/任务下发（全部由 home 与 capabilities 驱动） */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { message } from 'ant-design-vue'
-import { LoadingOutlined, AimOutlined, ExpandOutlined, CompressOutlined, ReloadOutlined, PauseOutlined, CaretRightOutlined, SendOutlined, AudioOutlined, AudioMutedOutlined, LeftOutlined, RightOutlined, BellOutlined } from '@ant-design/icons-vue'
+import { message, Modal } from 'ant-design-vue'
+import {
+  AimOutlined,
+  ExpandOutlined,
+  CompressOutlined,
+  ReloadOutlined,
+  AudioOutlined,
+  AudioMutedOutlined,
+  BellOutlined,
+} from '@ant-design/icons-vue'
 import MapSlot from './MapSlot.vue'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
-import CamShot from './CamShot.vue'
-import { toReal } from './geo'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
-import CmdList from '@/components/plugin/CmdList.vue'
 import LogList from '@/components/plugin/LogList.vue'
-import TelemetryGrid from '@/components/plugin/TelemetryGrid.vue'
-import ChessBoard from '@/components/plugin/ChessBoard.vue'
 import DeviceGlyph from '@/components/proto/DeviceGlyph.vue'
-import { stateOf, busyOf, cmdsOf, fmtField } from '@/plugins/runtime'
+import { stateOf, busyOf, fmtField } from '@/plugins/runtime'
 import type { TelemetryField } from '@/plugins/types'
+import type { BizAlarmOut } from '@/api/biz'
 import imgX2 from '@/assets/models/x2.webp'
 import imgCar from '@/assets/models/knight.webp'
 import imgX30 from '@/assets/models/x30.webp'
 import imgGo2 from '@/assets/models/go2.webp'
-import { streamsOf } from '@/config/media'
-import { KIND_META, GAITS, ZONES, SENSORS, alarmColor, type BizAlarm } from '@/mock/biz'
 import {
-  robot, rt, isDog, isIns, hasNav, locText, db, curId, myMaps, myRoutes, myGroups, routeById, groupById,
-  togglePause, stopRun, toggleNav, toggleIns, toggleMsf, openLaunch, desc, hasCap, isPatrol, CAT_LABEL,
+  alarmColor,
+  bizCaps,
+  CAT_LABEL,
+  controlCurrentRun,
+  curDevice,
+  curId,
+  curNumId,
+  currentRun,
+  desc,
+  fmtShortTime,
+  framePose,
+  glyphOfCategory,
+  hasCap,
+  hasNav,
+  home,
+  isGpsMap,
+  isOnline,
+  locText,
+  maps,
+  navMapName,
+  navMapObj,
+  navPaused,
+  navState,
+  openLaunch,
+  pointGroups,
+  pointToFrame,
+  routes,
+  runBizOp,
+  taskChains,
+  taskTypes,
+  worldPathToFrame,
+  worldPose,
+  zoneTypes,
 } from './store'
 
 const emit = defineEmits<{ go: [tab: string, sub?: string] }>()
-const on = computed(() => robot.value.online)
-const latency = ref(robot.value.latency)
-const tm = setInterval(() => { latency.value = on.value ? Math.round(robot.value.latency + (Math.random() - 0.5) * 8) : 0 }, 1000)
-onBeforeUnmount(() => clearInterval(tm))
-const speed = computed(() => (rt.value.run && !rt.value.pause ? rt.value.speed : 0))
-const pose = computed(() => ({ x: toReal(rt.value.pose.x, rt.value.pose.y).x.toFixed(2), y: toReal(rt.value.pose.x, rt.value.pose.y).y.toFixed(2) }))
+const on = isOnline
+const run = currentRun
+const st = computed(() => stateOf(curId.value))
+const busy = computed(() => busyOf(curId.value))
 
-/* 任务统计 */
-const run = computed(() => rt.value.run)
-const runRoute = computed(() => routeById(run.value?.route)); const runGroup = computed(() => groupById(run.value?.group))
-const pts = computed(() => runGroup.value?.points ?? [])
-const doneN = computed(() => (run.value ? pts.value.filter((p, i) => (runRoute.value ? p.f : i / Math.max(1, pts.value.length - 1)) < run.value!.progress - 0.01).length : 0))
-const mapPts = computed(() => pts.value.map((p, i) => ({ mx: p.mx, my: p.my, name: p.desc, st: (i < doneN.value ? 'done' : i === doneN.value ? 'cur' : 'todo') as 'done' | 'cur' | 'todo' })))
+/* 任务统计与进度 */
+const runPts = computed(() => run.value?.points ?? [])
+const doneN = computed(() => {
+  if (!run.value) return 0
+  if (typeof run.value.point_done === 'number') return run.value.point_done
+  return runPts.value.filter((p) => p.done).length
+})
+const totalN = computed(() => run.value?.point_total ?? runPts.value.length)
+const abnormalN = computed(() => run.value?.abnormal_count ?? 0)
+const curPointName = computed(() => {
+  if (!run.value || !runPts.value.length) return '无'
+  const nextPt = runPts.value.find((p) => !p.done) ?? runPts.value[runPts.value.length - 1]
+  return nextPt?.name || '无'
+})
 
-/* 地图 */
-const mapMode = ref<'cloud' | 'grid' | 'sat'>('cloud')
+const runRoutePts = computed(() => worldPathToFrame(run.value?.step?.route?.path))
+const mapPts = computed(() => {
+  let seenTodo = false
+  return runPts.value.map((p) => {
+    const pos = pointToFrame(p.pose, p.gps)
+    let stKey: 'done' | 'cur' | 'todo' = 'todo'
+    if (p.done) stKey = 'done'
+    else if (!seenTodo) {
+      seenTodo = true
+      stKey = 'cur'
+    }
+    return { mx: pos.mx, my: pos.my, name: p.name, st: stKey }
+  })
+})
+
+/* 地图模式 */
+const mapMode = ref<'cloud' | 'grid' | 'sat'>('grid')
+watch(
+  [curNumId, isGpsMap],
+  () => {
+    mapMode.value = isGpsMap.value ? 'sat' : bizCaps.value.map_type === 'pointcloud' ? 'cloud' : 'grid'
+  },
+  { immediate: true },
+)
 
 /* 实时警情 */
-const alarms = computed(() => db.alarms.filter((a) => a.robot === curId.value).slice(0, 5))
-const pic = ref<BizAlarm | null>(null)
+const alarms = computed<BizAlarmOut[]>(() => (home.value?.alarms ?? []).slice(0, 6))
+const pic = ref<BizAlarmOut | null>(null)
+const showAlarmPanel = computed(() => Boolean(bizCaps.value.alarm || hasCap('alarm')))
 
-/* 机器狗控制（对齐 robot_web robot-control-grid） */
-const gait = ref(0); const force = ref(false); const talk = ref(false); const moving = ref(false); const crawl = ref(false); const manual = ref(true)
-const act = (t: string) => message.success(`${t}指令已发送`)
-const setGait = (i: number) => { if (run.value) return message.error('任务执行中，无法切换步态'); gait.value = i; act(GAITS[i]) }
-const ctl = (k: string) => {
-  const s = rt.value
-  if (k === 'stand') { act(s.standing ? '趴下' : '起立'); s.standing = !s.standing; if (!s.standing) moving.value = false }
-  else if (k === 'move') { if (!s.standing) return message.error('请先起立'); act(moving.value ? '停止运动' : '开始运动'); moving.value = !moving.value }
-  else if (k === 'crawl') { act(crawl.value ? '正常姿态' : '匍匐姿态'); crawl.value = !crawl.value }
-  else if (k === 'auto') { act(manual.value ? '非手动模式' : '手动模式'); manual.value = !manual.value }
-  else if (k === 'force') { force.value = !force.value; act(force.value ? '开启力控模式' : '关闭力控模式') }
-  else if (k === 'stop') message.error('已触发急停')
-}
-const cat = computed(() => desc.value.model.category)
-const robotImg = computed(() => (cat.value === 'ugv' ? imgCar : cat.value === 'quadruped' ? (robot.value.model.startsWith('X30') ? imgX30 : imgGo2) : cat.value === 'humanoid' ? imgX2 : ''))
+/* 设备图片/图标 */
+const cat = computed(() => curDevice.value?.category || desc.value.model.category || 'generic')
+const glyph = computed(() => glyphOfCategory(cat.value))
+const robotImg = computed(() => {
+  const code = (curDevice.value?.model_code || '').toUpperCase()
+  if (cat.value === 'ugv') return imgCar
+  if (cat.value === 'quadruped') return code.includes('X30') ? imgX30 : imgGo2
+  if (cat.value === 'humanoid') return imgX2
+  return ''
+})
 
-/* ---------- 插件驱动：状态 / 技能控制 / 任务下发 ---------- */
-const patrol = isPatrol
-const st = computed(() => stateOf(robot.value.id))
-const busy = computed(() => busyOf(robot.value.id))
-const runText = computed(() => (!on.value ? '离线' : run.value ? '任务中' : busy.value ? `执行中 · ${busy.value.label}` : st.value?.status === 'fault' ? '故障' : '在线'))
-const runBadge = computed(() => (!on.value ? 'default' : run.value || busy.value ? 'processing' : st.value?.status === 'fault' ? 'error' : 'success'))
+const runText = computed(() => {
+  if (!on.value) return curDevice.value?.status === 'maintenance' ? '维护中' : '离线'
+  if (run.value) return run.value.status_name || (run.value.status === 'paused' ? '已暂停' : '任务中')
+  if (busy.value) return `执行中 · ${busy.value.label}`
+  if (st.value?.status === 'fault') return '故障'
+  return '在线'
+})
+const runBadge = computed(() => {
+  if (!on.value) return 'default'
+  if (run.value || busy.value) return 'processing'
+  if (st.value?.status === 'fault') return 'error'
+  return 'success'
+})
+
+/* 遥测字段 */
 const tele = computed(() => desc.value.telemetry.filter((f) => f.type !== 'pose2d' && f.type !== 'gps'))
 const bigF = computed(() => {
   const pick: TelemetryField[] = []
-  for (const r of ['speed', 'battery']) { const f = tele.value.find((x) => x.role === r); if (f) pick.push(f) }
-  for (const f of tele.value) { if (pick.length >= 3) break; if (!pick.includes(f) && f.display.includes('kpi')) pick.push(f) }
-  for (const f of tele.value) { if (pick.length >= 3) break; if (!pick.includes(f) && f.type === 'number') pick.push(f) }
+  for (const r of ['speed', 'battery']) {
+    const f = tele.value.find((x) => x.role === r)
+    if (f) pick.push(f)
+  }
+  for (const f of tele.value) {
+    if (pick.length >= 3) break
+    if (!pick.includes(f) && f.display.includes('kpi')) pick.push(f)
+  }
+  for (const f of tele.value) {
+    if (pick.length >= 3) break
+    if (!pick.includes(f) && f.type === 'number') pick.push(f)
+  }
   return pick.slice(0, 3)
 })
-const gridF = computed(() => tele.value.filter((f) => !bigF.value.includes(f) && f.display.some((d) => d === 'detail' || d === 'card' || d === 'hud')).slice(0, hasCap('location') ? (patrol && isIns ? 1 : 2) : 5))
-const cell = (f: TelemetryField) => (on.value && st.value ? fmtField(f, st.value.values[f.key]) : { text: '--', unit: f.unit, warn: false })
+const gridF = computed(() =>
+  tele.value
+    .filter((f) => !bigF.value.includes(f) && f.display.some((d) => d === 'detail' || d === 'card' || d === 'hud'))
+    .slice(0, worldPose.value ? 2 : 5),
+)
+const cell = (f: TelemetryField) =>
+  on.value && st.value ? fmtField(f, st.value.values[f.key]) : { text: '--', unit: f.unit, warn: false }
+
 const SKIP = ['safety', 'navigation', 'task', 'teleop']
 const ctlN = computed(() => desc.value.controls.filter((c) => c.kind !== 'joystick' && !SKIP.includes(c.group)).length)
 const taskCtl = computed(() => desc.value.controls.filter((c) => c.group === 'navigation' || c.group === 'task'))
 const skillTitle = computed(() => (desc.value.controls.some((c) => c.group === 'skill') ? '技能控制' : '机器人控制'))
-const cmdStat = computed(() => { const l = cmdsOf(robot.value.id); return { all: l.length, ok: l.filter((c) => c.status === 'succeeded').length, bad: l.filter((c) => c.status === 'failed' || c.status === 'timeout').length } })
-const chess = computed(() => hasCap('custom:chess'))
-const camI = ref(0)
-const infoTabs = computed(() => [...(patrol.value && hasCap('alarm') ? [{ k: 'alarm', t: '实时警情' }] : []), { k: 'cmd', t: '指令记录' }, ...(hasCap('log') ? [{ k: 'dlog', t: '设备日志' }] : [])])
-const info = ref(infoTabs.value[0].k)
-const charge = (k: string) => act(k)
-const posture = computed(() => (!rt.value.standing ? '趴下' : crawl.value ? '匍匐' : '站立'))
 
-/* 无人车传感器数据（对齐 robot_web sensor-data-card：左右切换传感器 + 曲线） */
-const si = ref(0)
-const sensor = computed(() => SENSORS[si.value])
-const stepS = (d: number) => { si.value = (si.value + d + SENSORS.length) % SENSORS.length }
-const hist = ref<number[]>([])
-const tick = () => { const v = sensor.value.v; const n = hist.value.length ? hist.value[hist.value.length - 1] ?? v : v; hist.value = [...hist.value.slice(-29), +(n! + (v! - n!) * 0.3 + (Math.random() - 0.5) * Math.max(0.2, v! * 0.04)).toFixed(2)] }
-watch(si, () => { hist.value = []; for (let i = 0; i < 30; i++) tick() }, { immediate: true })
-const tm2 = setInterval(tick, 1500); onBeforeUnmount(() => clearInterval(tm2))
-const chart = computed(() => {
-  const l = hist.value; const hi = sensor.value.hi; const lo = sensor.value.lo
-  const max = Math.max(...l, hi ?? -Infinity) * 1.08; const min = Math.min(...l, lo ?? Infinity) * 0.92
-  const y = (v: number) => 92 - ((v - min) / (max - min || 1)) * 84
-  const pts = l.map((v, i) => `${(i / (l.length - 1)) * 300},${y(v).toFixed(1)}`).join(' ')
-  return { pts, area: `0,100 ${pts} 300,100`, hi: hi != null ? y(hi) : null, lo: lo != null ? y(lo) : null, cur: l[l.length - 1] }
-})
+const talk = ref(false)
 const rtkOpen = ref(false)
-const gps = computed(() => rt.value.insOrigin ?? { lat: 30.274612, lng: 120.155391, alt: 12.4 })
+const gps = computed(() => navState.value?.gps ?? null)
 
-/* 任务下发 */
-const gridMaps = computed(() => myMaps.value.filter((m) => m.grid))
-const navSel = ref<string | undefined>(); const rSel = ref(''); const pSel = ref(''); const mSel = ref('')
-const pubGroups = computed(() => myGroups.value.filter((g) => g.kind === '发布点'))
-const myMulti = computed(() => db.multi.filter((m) => m.robot === curId.value))
-watch(curId, () => {
-  navSel.value = rt.value.navMap || gridMaps.value[0]?.name || undefined
-  rSel.value = run.value?.route ?? myRoutes.value.find((r) => !rt.value.navMap || r.map === rt.value.navMap)?.id ?? myRoutes.value[0]?.id ?? ''
-  pSel.value = pubGroups.value[0]?.id ?? ''; mSel.value = myMulti.value[0]?.id ?? ''
-}, { immediate: true })
-const seed = computed(() => myMaps.value.find((m) => m.name === (rt.value.navMap || navSel.value))?.seed ?? 11)
-const streams = computed(() => streamsOf(robot.value.id))
-/* 视频：画面内操作（码流切换 / 重连 / 全屏），对齐 robot_web video-action-group */
-/** 左侧固定两路视频：取插件声明的前两路，不足补占位 */
+/* 快速导航与任务下发 */
+const navMapId = ref<number | undefined>()
+const rSel = ref<number | undefined>()
+const pSel = ref<number | undefined>()
+const mSel = ref<number | undefined>()
+
+const gridMaps = computed(() => maps.value.filter((m) => m.has_grid !== false))
+const navRoutes = computed(() => {
+  if (!hasNav.value || !navMapObj.value) return routes.value
+  const matched = routes.value.filter((r) => !r.map_id || r.map_id === navMapObj.value!.id)
+  return matched.length ? matched : routes.value
+})
+
+watch(
+  [curNumId, maps, routes, pointGroups, taskChains, navMapObj],
+  () => {
+    navMapId.value = navMapObj.value?.id ?? gridMaps.value[0]?.id ?? maps.value[0]?.id
+    if (!routes.value.some((r) => r.id === rSel.value)) rSel.value = navRoutes.value[0]?.id
+    if (!pointGroups.value.some((g) => g.id === pSel.value)) pSel.value = pointGroups.value[0]?.id
+    if (!taskChains.value.some((c) => c.id === mSel.value)) mSel.value = taskChains.value[0]?.id
+  },
+  { immediate: true },
+)
+
+async function toggleNavQuick(modeLabel: string) {
+  if (!on.value) return message.error('设备离线')
+  if (hasNav.value) {
+    if (run.value) return message.error('任务执行中，请先终止任务')
+    Modal.confirm({
+      title: '关闭定位',
+      content: '确定要关闭当前导航定位吗？',
+      okText: '确定',
+      cancelText: '取消',
+      onOk: () => runBizOp('nav.stop', {}, '已发送关闭定位指令'),
+    })
+    return
+  }
+  const params: Record<string, unknown> = { mode: modeLabel }
+  if (!isGpsMap.value && navMapId.value) params.map_id = navMapId.value
+  await runBizOp('nav.start', params, `已发送开启${modeLabel}指令`)
+}
+
+/* 视频源（优先 home.video，其次 desc.video） */
 const cams = computed(() => {
-  const l = (desc.value.video ?? []).slice(0, 2).map((v, i) => ({ k: `c${i}`, t: v.label, url: v.ir ? streams.value.ir : i ? streams.value.ir : streams.value.rgb }))
-  while (l.length < 2) l.push({ k: `c${l.length}`, t: l.length ? '辅助视频' : '主视频', url: '' })
-  return l
+  const src = home.value?.video?.length ? home.value.video : (desc.value.video ?? [])
+  const list = src.slice(0, 2).map((v: any, i: number) => ({
+    k: v.key || `c${i}`,
+    t: v.label || (i ? '辅助视频' : '主视频'),
+    protocol: (v.protocol || '').toUpperCase(),
+    url: v.url || '',
+  }))
+  while (list.length < 2) {
+    list.push({ k: `c${list.length}`, t: list.length ? '辅助视频' : '主视频', protocol: '', url: '' })
+  }
+  return list
 })
 const camBox: Record<string, HTMLDivElement | null> = {}
 const camRef: Record<string, { reconnect: () => void } | null> = {}
-const sub = reactive<Record<string, boolean>>({ rgb: false, ir: false })
-const toggleSub = (k: string) => { sub[k] = !sub[k]; camRef[k]?.reconnect(); message.success(`已切换到${sub[k] ? '子码流' : '主码流'}`) }
+const subStream = reactive<Record<string, boolean>>({})
+const toggleSub = (k: string) => {
+  subStream[k] = !subStream[k]
+  camRef[k]?.reconnect()
+  message.success(`已切换到${subStream[k] ? '子码流' : '主码流'}`)
+}
 const fs = ref('')
-const toggleFull = (k: string) => { if (document.fullscreenElement) document.exitFullscreen(); else camBox[k]?.requestFullscreen?.() }
-const onFs = () => { const el = document.fullscreenElement; fs.value = Object.keys(camBox).find((k) => camBox[k] === el) ?? '' }
-document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFs))
+const toggleFull = (k: string) => {
+  if (document.fullscreenElement) document.exitFullscreen()
+  else camBox[k]?.requestFullscreen?.()
+}
+const onFs = () => {
+  const el = document.fullscreenElement
+  fs.value = Object.keys(camBox).find((k) => camBox[k] === el) ?? ''
+}
+document.addEventListener('fullscreenchange', onFs)
+onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFs))
+
 const mapBox = ref<HTMLDivElement>()
-const fullMap = () => { const el = mapBox.value; if (!el) return; document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.() }
-const navRoutes = computed(() => myRoutes.value.filter((r) => isIns.value || !rt.value.nav || r.map === rt.value.navMap))
+const fullMap = () => {
+  const el = mapBox.value
+  if (!el) return
+  document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.()
+}
 </script>
 
 <template>
@@ -149,27 +261,54 @@ const navRoutes = computed(() => myRoutes.value.filter((r) => isIns.value || !rt
       <div class="pp-panel hm-cam">
         <div class="pp-panel-h"><h3>实时视频</h3></div>
         <div class="hm-vlist">
-        <div v-for="c in cams" :key="c.k" :ref="(el) => (camBox[c.k] = el as HTMLDivElement)" class="hm-box hm-vbox">
-          <WebRtcVideo v-if="on && c.url" :ref="(el) => (camRef[c.k] = el as any)" :url="c.url" :hud="false" />
-          <div v-else class="hm-empty">{{ c.t }} · {{ on ? '设备未提供该路视频' : '设备离线' }}</div>
-          <div class="hm-vact">
-            <a-tooltip :title="`切换到${sub[c.k] ? '主码流' : '子码流'}`"><button type="button" class="tx" :disabled="!on" @click="toggleSub(c.k)">{{ sub[c.k] ? '子' : '主' }}</button></a-tooltip>
-            <a-tooltip title="手动重连"><button type="button" :disabled="!on" @click="camRef[c.k]?.reconnect()"><ReloadOutlined /></button></a-tooltip>
-            <a-tooltip :title="fs === c.k ? '退出全屏' : '全屏'"><button type="button" @click="toggleFull(c.k)"><CompressOutlined v-if="fs === c.k" /><ExpandOutlined v-else /></button></a-tooltip>
+          <div v-for="c in cams" :key="c.k" :ref="(el) => (camBox[c.k] = el as HTMLDivElement)" class="hm-box hm-vbox">
+            <WebRtcVideo v-if="on && c.url" :ref="(el) => (camRef[c.k] = el as any)" :url="c.url" :hud="false" />
+            <div v-else class="hm-empty">
+              {{ c.t }}{{ c.protocol ? ` (${c.protocol})` : '' }} · {{ on ? '视频流服务待接入' : '设备离线' }}
+            </div>
+            <div class="hm-vact">
+              <a-tooltip :title="`切换到${subStream[c.k] ? '主码流' : '子码流'}`">
+                <button type="button" class="tx" :disabled="!on || !c.url" @click="toggleSub(c.k)">{{ subStream[c.k] ? '子' : '主' }}</button>
+              </a-tooltip>
+              <a-tooltip title="手动重连">
+                <button type="button" :disabled="!on || !c.url" @click="camRef[c.k]?.reconnect()"><ReloadOutlined /></button>
+              </a-tooltip>
+              <a-tooltip :title="fs === c.k ? '退出全屏' : '全屏'">
+                <button type="button" @click="toggleFull(c.k)"><CompressOutlined v-if="fs === c.k" /><ExpandOutlined v-else /></button>
+              </a-tooltip>
+            </div>
           </div>
-        </div>
         </div>
       </div>
+
       <div class="pp-panel hm-grow">
-        <div class="pp-panel-h"><h3>任务统计</h3><a-tag v-if="run" :color="rt.pause ? 'orange' : 'cyan'" class="r">{{ rt.pause ? '已暂停' : run.kind }}</a-tag></div>
+        <div class="pp-panel-h">
+          <h3>任务统计</h3>
+          <a-tag v-if="run" :color="run.status === 'paused' ? 'orange' : 'cyan'" class="r">{{ run.status_name || run.status }}</a-tag>
+          <span v-else-if="home?.today" class="r muted" style="font-size:11.5px">今日 {{ home.today.runs ?? 0 }} 轮 · {{ home.today.points ?? 0 }} 点</span>
+        </div>
         <div class="hm-task" :class="{ idle: !run }">
-          <div class="nm" :title="run?.name">{{ run ? run.name : busy ? `执行中 · ${busy.label}` : on ? '当前无执行任务' : '设备离线' }}</div>
+          <div class="nm" :title="run?.name || ''">{{ run ? (run.name || run.code) : busy ? `执行中 · ${busy.label}` : on ? '当前无执行任务' : '设备离线' }}</div>
           <div class="ring">
-            <a-progress type="circle" :percent="run ? Math.round(run.progress * 100) : 0" :size="66" stroke-color="#26C6DA" :stroke-width="7" />
-            <div class="kv"><span>开始时间</span><b class="mono">{{ run?.start ?? '—' }}</b><span>圈数</span><b class="mono">{{ run ? `${run.laps} / ${run.circle}` : '—' }}</b><span>当前巡检点</span><b>{{ run && pts.length ? pts[Math.min(doneN, pts.length - 1)].desc : '无' }}</b></div>
+            <a-progress type="circle" :percent="run ? Math.round((run.progress ?? 0) * 100) : 0" :size="66" stroke-color="#26C6DA" :stroke-width="7" />
+            <div class="kv">
+              <span>开始时间</span><b class="mono">{{ run ? fmtShortTime(run.started_at || run.created_at) : '—' }}</b>
+              <span>步 / 圈</span><b class="mono">{{ run ? `第 ${(run.step_index ?? 0) + 1}/${run.step_total ?? 1} 步 · 第 ${run.lap ?? 1} 圈` : '—' }}</b>
+              <span>当前巡检点</span><b>{{ curPointName }}</b>
+            </div>
           </div>
-          <div class="st4"><div><b class="mono">{{ doneN }}</b><small>已巡检</small></div><div><b class="mono">{{ run ? pts.length - doneN : 0 }}</b><small>待巡检</small></div><div><b class="mono ok">{{ Math.max(0, doneN - 1) }}</b><small>正常</small></div><div><b class="mono bad">{{ doneN > 0 ? 1 : 0 }}</b><small>异常</small></div></div>
-          <div class="ops"><a-button size="small" :disabled="!run" @click="togglePause"><template v-if="rt.pause">恢复</template><template v-else>暂停</template></a-button><a-button size="small" danger :disabled="!run" @click="stopRun">关闭任务</a-button></div>
+          <div class="st4">
+            <div><b class="mono">{{ run ? doneN : (home?.today?.points ?? 0) }}</b><small>{{ run ? '已巡检' : '今日点数' }}</small></div>
+            <div><b class="mono">{{ run ? Math.max(0, totalN - doneN) : (home?.today?.runs ?? 0) }}</b><small>{{ run ? '待巡检' : '今日轮次' }}</small></div>
+            <div><b class="mono ok">{{ run ? Math.max(0, doneN - abnormalN) : Math.max(0, (home?.today?.points ?? 0) - (home?.today?.abnormal ?? 0)) }}</b><small>正常</small></div>
+            <div><b class="mono bad">{{ run ? abnormalN : (home?.today?.abnormal ?? 0) }}</b><small>异常</small></div>
+          </div>
+          <div class="ops">
+            <a-button size="small" :disabled="!run || (run.status !== 'running' && run.status !== 'paused')" @click="controlCurrentRun(run?.status === 'paused' ? 'resume' : 'pause')">
+              {{ run?.status === 'paused' ? '恢复' : '暂停' }}
+            </a-button>
+            <a-button size="small" danger :disabled="!run" @click="controlCurrentRun('stop')">终止任务</a-button>
+          </div>
         </div>
       </div>
     </div>
@@ -178,38 +317,73 @@ const navRoutes = computed(() => myRoutes.value.filter((r) => isIns.value || !rt
     <div class="hm-col">
       <div class="pp-panel hm-map">
         <div class="pp-panel-h">
-          <h3>{{ patrol ? '巡检地图' : '地图显示' }}</h3><span class="muted sub">{{ isIns ? 'INS 坐标系' : rt.navMap || '未开启导航' }}</span>
-          <span v-if="mapMode === 'grid'" class="hm-lg"><span v-for="z in ZONES" :key="z.k"><i :style="{ borderColor: z.c, background: z.c + '33' }" />{{ z.t }}</span></span>
+          <h3>{{ bizCaps.navigation ? '巡检地图' : '地图显示' }}</h3>
+          <span class="muted sub">{{ isGpsMap ? 'GPS 坐标系' : navMapName || '未开启导航' }}</span>
+          <span v-if="mapMode === 'grid'" class="hm-lg">
+            <span v-for="z in zoneTypes" :key="z.value"><i :style="{ borderColor: z.c, background: z.c + '33' }" />{{ z.label }}</span>
+          </span>
           <span class="r">
-            <a-radio-group v-model:value="mapMode" size="small"><a-radio-button value="cloud">点云</a-radio-button><a-radio-button value="grid">栅格</a-radio-button><a-radio-button value="sat">卫星</a-radio-button></a-radio-group>
-            <a-tooltip title="定位机器人"><a-button type="text" size="small"><AimOutlined /></a-button></a-tooltip>
+            <a-radio-group v-model:value="mapMode" size="small">
+              <a-radio-button value="cloud">点云</a-radio-button>
+              <a-radio-button value="grid">栅格</a-radio-button>
+              <a-radio-button value="sat">卫星</a-radio-button>
+            </a-radio-group>
+            <a-tooltip title="定位机器人"><a-button type="text" size="small" @click="emit('go', 'nav', 'loc')"><AimOutlined /></a-button></a-tooltip>
             <a-tooltip title="全屏"><a-button type="text" size="small" @click="fullMap"><ExpandOutlined /></a-button></a-tooltip>
           </span>
         </div>
         <div ref="mapBox" class="hm-box">
-          <MapSlot v-if="on" :seed="seed" :mode="mapMode" :zones="mapMode === 'grid'" :shape="runRoute?.shape ?? null" :pts="mapPts" :progress="runRoute && run ? run.progress : 0" :robot="(patrol ? hasNav : hasCap('location')) ? rt.pose : null" :cloud-bar="false" />
+          <MapSlot
+            v-if="on"
+            :mode="mapMode"
+            :zones="mapMode === 'grid'"
+            :route-pts="runRoutePts"
+            :pts="mapPts"
+            :progress="run ? run.progress : 0"
+            :robot="framePose"
+            :robot-label="curDevice?.category_name || CAT_LABEL[cat] || '机器人'"
+            :cloud-bar="false"
+          />
           <div v-else class="hm-empty">设备离线</div>
         </div>
       </div>
+
       <div class="pp-panel hm-alarm">
-        <!-- 巡检狗/巡检车：只显示实时警情表格 -->
-        <template v-if="patrol">
-          <div class="pp-panel-h"><h3>信息展示</h3><span class="muted sub">实时警情</span></div>
-          <a-table size="small" :pagination="false" :data-source="alarms" row-key="id"
-            :columns="[{ title: '报警时间', key: 'time', width: 120 }, { title: '警情类型', key: 'type', width: 110 }, { title: '内容', dataIndex: 'content', ellipsis: true }, { title: '来源', dataIndex: 'src', width: 72 }, { title: '状态', key: 'state', width: 84 }, { title: '图片', key: 'pic', width: 60 }]">
+        <template v-if="showAlarmPanel">
+          <div class="pp-panel-h">
+            <h3>信息展示</h3>
+            <span class="muted sub">实时警情{{ home?.alarm_pending ? `（待处理 ${home.alarm_pending}）` : '' }}</span>
+            <a class="r more" @click="emit('go', 'log', 'alarm')">全部警情</a>
+          </div>
+          <a-table
+            size="small"
+            :pagination="false"
+            :data-source="alarms"
+            row-key="id"
+            :columns="[
+              { title: '报警时间', key: 'time', width: 120 },
+              { title: '警情类型', key: 'type', width: 108 },
+              { title: '内容', dataIndex: 'content', ellipsis: true },
+              { title: '来源', key: 'src', width: 72 },
+              { title: '状态', key: 'state', width: 84 },
+              { title: '详情', key: 'pic', width: 56 },
+            ]"
+          >
             <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'time'"><span class="mono">{{ record.time.slice(5) }}</span></template>
+              <template v-if="column.key === 'time'"><span class="mono">{{ fmtShortTime(record.created_at) }}</span></template>
               <template v-else-if="column.key === 'type'"><span class="hm-type"><i :style="{ background: alarmColor(record.type) }" />{{ record.type }}</span></template>
-              <template v-else-if="column.key === 'state'"><a-badge :status="record.state === '待处理' ? 'error' : 'default'" :text="record.state" /></template>
-              <template v-else-if="column.key === 'pic'"><a v-if="record.src === '可见光' || record.src === '红外'" @click="pic = record">查看</a><span v-else class="muted">—</span></template>
+              <template v-else-if="column.key === 'src'">{{ record.sensor || record.origin || '—' }}</template>
+              <template v-else-if="column.key === 'state'">
+                <a-badge :status="record.status === 'pending' ? 'error' : record.status === 'confirmed' ? 'success' : 'default'" :text="record.status_name || record.status" />
+              </template>
+              <template v-else-if="column.key === 'pic'"><a @click="pic = record">查看</a></template>
             </template>
             <template #emptyText><div class="hm-none"><BellOutlined /><span>暂无警情</span></div></template>
           </a-table>
         </template>
-        <!-- 其他设备：只显示设备日志，无筛选按钮 -->
         <template v-else>
           <div class="pp-panel-h"><h3>信息展示</h3><span class="muted sub">设备日志</span></div>
-          <div class="hm-cmds"><LogList :device-id="robot.id" :limit="40" :filter="false" /></div>
+          <div class="hm-cmds"><LogList :device-id="curId" :limit="40" :filter="false" /></div>
         </template>
       </div>
     </div>
@@ -217,50 +391,122 @@ const navRoutes = computed(() => myRoutes.value.filter((r) => isIns.value || !rt
     <!-- ============ 右 ============ -->
     <div class="hm-col hm-right">
       <div class="pp-panel hm-st">
-        <div class="pp-panel-h"><h3>{{ CAT_LABEL[cat] ?? '设备' }}状态</h3><a-badge :status="runBadge" :text="runText" style="margin-left:8px" /></div>
-        <div class="hm-hero"><img v-if="robotImg" :src="robotImg" alt="" /><span v-else class="hm-gl"><DeviceGlyph :type="KIND_META[robot.kind].glyph" :size="44" :color="KIND_META[robot.kind].c" /></span><div><b>{{ robot.name }}</b><small class="mono">{{ robot.id }} · {{ desc.model.name || robot.model }}</small><small>{{ robot.site }}</small></div></div>
-        <div class="hm-big">
-          <div v-for="f in bigF" :key="f.key"><small>{{ f.label }}</small><b class="mono" :class="{ low: cell(f).warn }">{{ cell(f).text }}<em>{{ cell(f).unit }}</em></b></div>
+        <div class="pp-panel-h">
+          <h3>{{ curDevice?.category_name || CAT_LABEL[cat] || '设备' }}状态</h3>
+          <a-badge :status="runBadge" :text="runText" style="margin-left:8px" />
+        </div>
+        <div class="hm-hero">
+          <img v-if="robotImg" :src="robotImg" alt="" />
+          <span v-else class="hm-gl"><DeviceGlyph :type="glyph.glyph" :size="44" :color="glyph.c" /></span>
+          <div>
+            <b>{{ curDevice?.name || '—' }}</b>
+            <small class="mono">{{ curDevice?.code }} · {{ curDevice?.model_name || desc.model.name }}</small>
+            <small>{{ curDevice?.scene_name || curDevice?.area || '未分配场景' }}</small>
+          </div>
+        </div>
+        <div v-if="bigF.length" class="hm-big">
+          <div v-for="f in bigF" :key="f.key">
+            <small>{{ f.label }}</small>
+            <b class="mono" :class="{ low: cell(f).warn }">{{ cell(f).text }}<em>{{ cell(f).unit }}</em></b>
+          </div>
         </div>
         <div class="hm-grid">
-          <template v-if="hasCap('location')">
-            <div><small>X坐标</small><b class="mono">{{ pose.x }}</b></div>
-            <div><small>Y坐标</small><b class="mono">{{ pose.y }}</b></div>
-            <div><small>角度</small><b class="mono">{{ rt.pose.yaw }}°</b></div>
+          <template v-if="worldPose">
+            <div><small>X坐标</small><b class="mono">{{ worldPose.x.toFixed(2) }}</b></div>
+            <div><small>Y坐标</small><b class="mono">{{ worldPose.y.toFixed(2) }}</b></div>
+            <div><small>角度</small><b class="mono">{{ Math.round(worldPose.yaw) }}°</b></div>
           </template>
-          <a-popover v-if="patrol && isIns" v-model:open="rtkOpen" trigger="click" placement="left">
-            <template #content><div class="hm-rtk"><span>经度</span><b class="mono">{{ gps.lng.toFixed(6) }}°</b><span>纬度</span><b class="mono">{{ gps.lat.toFixed(6) }}°</b><span>海拔</span><b class="mono">{{ gps.alt }} m</b><span>航向</span><b class="mono">{{ ((rt.pose.yaw * Math.PI) / 180).toFixed(3) }} rad</b></div></template>
-            <div class="lk"><small>RTK</small><b :class="rt.ins || rt.msf ? 'ok' : 'warn'">{{ rt.ins || rt.msf ? '固定解' : '浮点解' }}</b></div>
+          <a-popover v-if="gps" v-model:open="rtkOpen" trigger="click" placement="left">
+            <template #content>
+              <div class="hm-rtk">
+                <span>经度</span><b class="mono">{{ gps.lng.toFixed(6) }}°</b>
+                <span>纬度</span><b class="mono">{{ gps.lat.toFixed(6) }}°</b>
+                <span>海拔</span><b class="mono">{{ gps.alt ?? '—' }} m</b>
+              </div>
+            </template>
+            <div class="lk"><small>GPS</small><b :class="navState?.localized ? 'ok' : 'warn'">{{ navState?.localized ? '已定位' : '定位中' }}</b></div>
           </a-popover>
-          <div v-for="f in gridF" :key="f.key" :title="f.label"><small>{{ f.label }}</small><b class="mono" :class="{ warn: cell(f).warn }">{{ cell(f).text }}{{ cell(f).unit && cell(f).text !== '--' ? cell(f).unit : '' }}</b></div>
+          <div v-for="f in gridF" :key="f.key" :title="f.label">
+            <small>{{ f.label }}</small>
+            <b class="mono" :class="{ warn: cell(f).warn }">{{ cell(f).text }}{{ cell(f).unit && cell(f).text !== '--' ? cell(f).unit : '' }}</b>
+          </div>
         </div>
       </div>
 
-      <!-- 技能 / 控制：由插件 controls 渲染（机器狗姿态步态、咖啡机器人做咖啡…） -->
+      <!-- 技能 / 控制：由型号 descriptor.controls 渲染 -->
       <div v-if="ctlN" class="pp-panel hm-skill hm-grow">
-        <div class="pp-panel-h"><h3>{{ skillTitle }}</h3><span class="muted sub">{{ ctlN }} 项</span><a-tooltip v-if="hasCap('voice')" :title="talk ? '关闭语音对讲' : '开启语音对讲'"><a-button type="text" size="small" class="r" :class="{ 'hm-mic': talk }" :disabled="!on" @click="talk = !talk"><AudioOutlined v-if="talk" /><AudioMutedOutlined v-else /></a-button></a-tooltip></div>
-        <div class="hm-cp"><ControlPanel :key="robot.id" :device-id="robot.id" :desc="desc" scope="biz" variant="panel" :cols="2" rich-btn :exclude="['safety', 'navigation', 'task']" /></div>
+        <div class="pp-panel-h">
+          <h3>{{ skillTitle }}</h3>
+          <span class="muted sub">{{ ctlN }} 项</span>
+          <a-tooltip v-if="hasCap('voice')" :title="talk ? '关闭语音对讲' : '开启语音对讲'">
+            <a-button type="text" size="small" class="r" :class="{ 'hm-mic': talk }" :disabled="!on" @click="talk = !talk">
+              <AudioOutlined v-if="talk" /><AudioMutedOutlined v-else />
+            </a-button>
+          </a-tooltip>
+        </div>
+        <div class="hm-cp">
+          <ControlPanel :key="curId" :device-id="curId" :desc="desc" scope="biz" variant="panel" :cols="2" rich-btn :exclude="['safety', 'navigation', 'task']" />
+        </div>
       </div>
-      <div v-if="!patrol && taskCtl.length" class="pp-panel hm-send-p">
+
+      <div v-if="!bizCaps.task && taskCtl.length" class="pp-panel hm-send-p">
         <div class="pp-panel-h"><h3>任务下发</h3><span class="muted sub">{{ taskCtl.map((c) => c.label).join(' / ') }}</span></div>
-        <div class="hm-cp"><ControlPanel :key="robot.id" :device-id="robot.id" :desc="desc" scope="biz" variant="compact" :cols="2" :headers="false" :groups="['navigation', 'task']" /></div>
+        <div class="hm-cp">
+          <ControlPanel :key="curId" :device-id="curId" :desc="desc" scope="biz" variant="compact" :cols="2" :headers="false" :groups="['navigation', 'task']" />
+        </div>
       </div>
-      <div v-if="patrol" class="pp-panel hm-send-p">
+
+      <div v-if="bizCaps.navigation || bizCaps.task" class="pp-panel hm-send-p">
         <div class="pp-panel-h"><h3>任务下发</h3><span class="muted sub">{{ locText }}</span></div>
         <div class="hm-send">
-          <div class="ln loc"><a-select v-model:value="navSel" size="small" :disabled="hasNav" :placeholder="gridMaps.length ? '选择地图' : '暂无地图'" :options="gridMaps.map((m) => ({ value: m.name, label: m.name }))" />
-            <span class="tg"><button type="button" :class="{ on: rt.nav }" :disabled="!on || rt.ins || rt.msf" @click="toggleNav(navSel ?? '')">导航</button><button type="button" :class="{ on: rt.ins }" :disabled="!on || rt.nav || rt.msf" @click="toggleIns">INS</button><button type="button" :class="{ on: rt.msf }" :disabled="!on || rt.nav || rt.ins" @click="toggleMsf(navSel ?? '', isIns ? '卫星定位' : '融合定位')">MSF</button></span></div>
-          <div class="ln"><label>循迹任务</label><a-select v-model:value="rSel" size="small" placeholder="选择路线" :options="navRoutes.map((r) => ({ value: r.id, label: r.name }))" /><a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('循迹任务', { route: rSel })">下发</a-button></div>
-          <div class="ln"><label>发布点任务</label><a-select v-model:value="pSel" size="small" placeholder="选择任务组" :options="pubGroups.map((g) => ({ value: g.id, label: g.name }))" /><a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('发布点任务', { group: pSel })">下发</a-button></div>
-          <div class="ln"><label>多任务组</label><a-select v-model:value="mSel" size="small" placeholder="选择多任务组" :options="myMulti.map((m) => ({ value: m.id, label: m.name }))" /><a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('多任务组', { multi: mSel })">下发</a-button></div>
+          <div v-if="bizCaps.navigation" class="ln loc">
+            <a-select
+              v-model:value="navMapId"
+              size="small"
+              :disabled="hasNav || isGpsMap"
+              :placeholder="isGpsMap ? '卫星定位无需地图' : maps.length ? '选择地图' : '暂无地图'"
+              :options="maps.map((m) => ({ value: m.id, label: m.name }))"
+            />
+            <span class="tg">
+              <button type="button" :class="{ on: hasNav }" :disabled="!on || (!isGpsMap && !hasNav && !navMapId)" @click="toggleNavQuick(isGpsMap ? '卫星定位' : '激光导航')">
+                {{ hasNav ? '关闭定位' : '开启定位' }}
+              </button>
+              <button v-if="hasNav" type="button" :class="{ on: navPaused }" :disabled="!on" @click="runBizOp(navPaused ? 'nav.resume' : 'nav.pause', {}, navPaused ? '已恢复导航' : '已暂停导航')">
+                {{ navPaused ? '恢复' : '暂停' }}
+              </button>
+            </span>
+          </div>
+          <div v-if="taskTypes.includes('track')" class="ln">
+            <label>循迹任务</label>
+            <a-select v-model:value="rSel" size="small" placeholder="选择路线" :options="navRoutes.map((r) => ({ value: r.id, label: r.name }))" />
+            <a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('track', { routeId: rSel })">下发</a-button>
+          </div>
+          <div v-if="taskTypes.includes('point')" class="ln">
+            <label>发布点任务</label>
+            <a-select v-model:value="pSel" size="small" placeholder="选择任务组" :options="pointGroups.map((g) => ({ value: g.id, label: g.name }))" />
+            <a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('point', { groupId: pSel })">下发</a-button>
+          </div>
+          <div v-if="bizCaps.task" class="ln">
+            <label>多任务组</label>
+            <a-select v-model:value="mSel" size="small" placeholder="选择多任务组" :options="taskChains.map((c) => ({ value: c.id, label: c.name }))" />
+            <a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('chain', { chainId: mSel })">下发</a-button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <a-modal :open="!!pic" :title="pic ? `${pic.type} · ${pic.time}` : ''" :footer="null" :width="640" @cancel="pic = null">
-    <div v-if="pic" class="hm-pic"><CamShot :seed="pic.seed" :ir="pic.src === '红外'" :box="pic.type" :box-color="alarmColor(pic.type)" hud /></div>
-    <p v-if="pic" class="muted" style="margin:10px 0 0">{{ pic.content }} · {{ pic.src }} · 置信度 {{ pic.conf }}</p>
+  <a-modal :open="!!pic" :title="pic ? `${pic.type} · ${fmtShortTime(pic.created_at)}` : ''" :footer="null" :width="600" @cancel="pic = null">
+    <template v-if="pic">
+      <a-descriptions :column="2" size="small" bordered style="margin-top:8px">
+        <a-descriptions-item label="警情编号">{{ pic.code || pic.id }}</a-descriptions-item>
+        <a-descriptions-item label="状态">{{ pic.status_name || pic.status }}</a-descriptions-item>
+        <a-descriptions-item label="类型">{{ pic.type }}</a-descriptions-item>
+        <a-descriptions-item label="来源">{{ pic.sensor || pic.origin || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="所属任务" :span="2">{{ pic.task_name || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="内容" :span="2">{{ pic.content }}</a-descriptions-item>
+      </a-descriptions>
+    </template>
   </a-modal>
 </template>
 
@@ -279,7 +525,7 @@ const navRoutes = computed(() => myRoutes.value.filter((r) => isIns.value || !rt
 .hm-vact button.tx { font-size: 12px; font-weight: 600; }
 .hm-vact button:hover:not(:disabled) { color: #fff; border-color: var(--cyan); background: rgba(8,18,32,.85); } .hm-vact button:disabled { cursor: not-allowed; opacity: .45; }
 .hm-box { position: relative; flex: 1; min-height: 0; margin: 10px; overflow: hidden; border: 1px solid rgba(46,211,230,.16); border-radius: 7px; background: #0C1728; }
-.hm-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: 13px; } .hm-empty.sm { position: static; flex: 1; padding: 28px 0; }
+.hm-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: 13px; padding: 12px; text-align: center; }
 .hm-task { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 8px 14px 10px; }
 .hm-task .nm { font-size: 13.5px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .hm-task .ring { display: flex; align-items: center; gap: 14px; } .hm-task .ring :deep(.ant-progress-text) { color: #fff; font-size: 17px; }
@@ -294,52 +540,37 @@ const navRoutes = computed(() => myRoutes.value.filter((r) => isIns.value || !rt
 .hm-alarm :deep(.ant-table-wrapper) { flex: 1; min-height: 0; padding: 0 10px 8px; }
 .hm-alarm .more { font-size: 12px; }
 .hm-alarm :deep(.ant-table), .hm-alarm :deep(.ant-table-container), .hm-alarm :deep(.ant-spin-nested-loading), .hm-alarm :deep(.ant-spin-container) { height: 100%; }
-.hm-alarm :deep(.ant-table-container) { display: flex; flex-direction: column; } .hm-alarm :deep(.ant-table-tbody > tr > td) { padding-top: 0; padding-bottom: 0; height: 40px; } .hm-alarm :deep(.ant-table-thead > tr > th) { padding-top: 8px; padding-bottom: 8px; }
+.hm-alarm :deep(.ant-table-container) { display: flex; flex-direction: column; } .hm-alarm :deep(.ant-table-tbody > tr > td) { padding-top: 0; padding-bottom: 0; height: 38px; } .hm-alarm :deep(.ant-table-thead > tr > th) { padding-top: 8px; padding-bottom: 8px; }
 .hm-alarm :deep(.ant-table-placeholder td) { border-bottom: 0 !important; background: transparent !important; }
 .hm-alarm :deep(.ant-table-placeholder:hover td) { background: transparent !important; }
-.hm-none { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 120px; color: var(--faint); font-size: 12.5px; } .hm-none .anticon { font-size: 22px; opacity: .55; }
+.hm-none { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 110px; color: var(--faint); font-size: 12.5px; } .hm-none .anticon { font-size: 22px; opacity: .55; }
 .hm-type { display: inline-flex; align-items: center; gap: 6px; } .hm-type i { width: 6px; height: 6px; border-radius: 50%; }
 .hm-right { overflow: hidden; } .hm-right > .pp-panel { flex: none; } .hm-right > .hm-skill { flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; } .hm-skill .hm-cp { flex: 1; min-height: 0; overflow: auto; }
-.hm-st.big { flex: 1 0 auto; display: flex; flex-direction: column; }
 .hm-hero { display: flex; align-items: center; gap: 12px; flex: none; height: 64px; padding: 8px 14px 0; }
 .hm-hero img { height: 100%; max-height: 60px; max-width: 52%; object-fit: contain; filter: drop-shadow(0 6px 12px rgba(0,0,0,.45)); }
 .hm-hero div { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .hm-hero b { font-size: 15px; color: #fff; } .hm-hero small { font-size: 11.5px; color: var(--muted); }
-.hm-send-p { flex: none; } .hm-right:has(.hm-st.big) .hm-chart svg { height: 64px; } .hm-right:has(.hm-st.big) .hm-send { gap: 8px; padding: 10px 14px 12px; } .hm-send-p.hm-grow { flex: 1; }
-.hm-big { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 14px 2px; }
+.hm-send-p { flex: none; }
+.hm-big { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 10px 14px 2px; }
 .hm-big > div { padding: 7px 10px; background: rgba(46,211,230,.05); border: 1px solid rgba(46,211,230,.12); border-radius: 7px; }
-.hm-big small { display: block; font-size: 11.5px; color: var(--muted); } .hm-big b { font-size: 18px; font-weight: 600; color: #fff; } .hm-big b.low { color: #FF7A7A; } .hm-big em { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 3px; }
-.hm-big { grid-template-columns: repeat(3, 1fr) !important; } .hm-big b { font-size: 16px !important; }
+.hm-big small { display: block; font-size: 11.5px; color: var(--muted); } .hm-big b { font-size: 16px; font-weight: 600; color: #fff; } .hm-big b.low { color: #FF7A7A; } .hm-big em { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 3px; }
 .hm-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 8px 12px 12px; } .hm-grid:empty { display: none; }
 .hm-grid > div { min-width: 0; padding: 5px 1px; text-align: center; background: rgba(46,211,230,.04); border-radius: 7px; }
 .hm-grid small { display: block; font-size: 11px; color: var(--muted); } .hm-grid b { display: block; font-size: 12px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .hm-grid b.ok { color: #45E3A8; } .hm-grid b.warn { color: #FFC15C; } .hm-grid .lk { cursor: pointer; border: 1px dashed rgba(77,232,176,.35); }
 .hm-rtk { display: grid; grid-template-columns: auto auto; gap: 6px 16px; font-size: 12.5px; } .hm-rtk span { color: var(--muted); } .hm-rtk b { font-weight: 500; text-align: right; }
 .hm-mic { color: #45E3A8 !important; }
-.hm-ctl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 10px 14px 10px; }
-.hm-ctl button { padding: 5px 0; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; background: rgba(46,211,230,.05); border: 1px solid var(--line); border-radius: 7px; }
-.hm-ctl button:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); } .hm-ctl button.on { color: #fff; border-color: var(--accent); background: var(--accent-soft); }
-.hm-ctl button.stop { color: #fff; background: rgba(255,107,107,.55); border-color: #FF7A7A; } .hm-ctl button:disabled { cursor: not-allowed; opacity: .5; }
-.hm-ctl .gsel { grid-column: span 2; } .hm-ctl .gsel :deep(.ant-select-selector) { height: 28px !important; align-items: center; }
-.hm-stog { gap: 0 !important; } .hm-stog b { min-width: 64px; text-align: center; font-size: 12.5px; font-weight: 500; }
-.hm-chart { padding: 8px 14px 12px; } .hm-chart .cv { display: flex; align-items: baseline; gap: 4px; } .hm-chart .cv b { font-size: 20px; color: #45E3A8; } .hm-chart .cv em { font-style: normal; font-size: 11px; color: var(--muted); } .hm-chart .cv small { margin-left: auto; font-size: 11px; color: var(--faint); }
-.hm-chart svg { display: block; width: 100%; height: 110px; margin-top: 6px; border-bottom: 1px solid var(--line); }
 .hm-send { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; }
-.hm-send .ln { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 12.5px; }
+.hm-send .ln { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 12.5px; }
 .hm-send .ln.loc { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
 .hm-send .tg { display: flex; } .hm-send .tg button { height: 24px; padding: 0 10px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; background: rgba(46,211,230,.05); border: 1px solid var(--line-strong); margin-left: -1px; }
 .hm-send .tg button:first-child { border-radius: 7px 0 0 7px; } .hm-send .tg button:last-child { border-radius: 0 7px 7px 0; }
+.hm-send .tg button:only-child { border-radius: 7px; }
 .hm-send .tg button.on { color: #0B1C2E; font-weight: 600; background: var(--cyan); border-color: var(--cyan); } .hm-send .tg button:disabled { cursor: not-allowed; opacity: .4; }
-.hm-send label { color: var(--muted); } .hm-send .ins { font-size: 12px; }
-.hm-pic { aspect-ratio: 16 / 9; position: relative; overflow: hidden; border-radius: 7px; }
+.hm-send label { color: var(--muted); }
 .hm-gl { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 12px; background: rgba(46,211,230,.06); border: 1px solid var(--line); }
-.hm-exec { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--cyan); } .hm-exec small { color: var(--muted); font-size: 12px; }
-.hm-caps { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; } .hm-caps span { padding: 1px 7px; font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 5px; }
-.hm-center { position: absolute; inset: 0; display: grid; place-items: center; }
-.hm-tg { position: absolute; inset: 0; padding: 14px; overflow: auto; }
 .hm-cmds { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 10px; }
-.hm-skill { flex: none; }  .hm-cp { padding: 8px 12px 12px; overflow: auto; } .hm-grow > .hm-cp { flex: 1; min-height: 0; }
-/* 右侧技能控制：彩色两行卡片按钮 */
+.hm-skill { flex: none; } .hm-cp { padding: 8px 12px 12px; overflow: auto; } .hm-grow > .hm-cp { flex: 1; min-height: 0; }
 .hm-skill .hm-cp :deep(.cp-items) { gap: 8px; }
 .hm-skill .hm-cp :deep(.cp-tg), .hm-skill .hm-cp :deep(.cp-row) { font-size: 13px; }
-.hm-itab { margin-left: 12px; } .hm-alarm .hm-cmds { flex: 1; min-height: 0; overflow: auto; }
+.hm-alarm .hm-cmds { flex: 1; min-height: 0; overflow: auto; }
 </style>

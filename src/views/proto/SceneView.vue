@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Modal, message } from 'ant-design-vue'
 import {
@@ -19,10 +19,12 @@ import {
 } from '@/mock/scenes'
 import {
   scenesApi,
-  type SceneOut, type SceneDetailOut, type FacilityOut, type FacilityStatusKey,
+  type SceneOut, type SceneDetailOut, type SceneDeviceOut, type FacilityOut, type FacilityStatusKey,
   type BookingOut, type BookingStatusKey,
 } from '@/api/scenes'
-import { ApiError } from '@/api/client'
+import { ApiError } from '@/api'
+import { devicesApi } from '@/api/devices'
+import { wsClient } from '@/api/ws'
 import { syncSceneAreaName } from './device/store'
 
 document.title = '场景管理 · 具身智能训练场'
@@ -69,6 +71,9 @@ function errMsg(e: unknown, fallback = '操作失败') {
 function fmtDate(v?: string | null) {
   return v ? v.slice(0, 10) : '-'
 }
+function fmtTime(v?: string | null) {
+  return v ? v.slice(0, 5) : '-'
+}
 function todayStr() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -111,7 +116,7 @@ async function loadOptions() {
 async function loadScenes(keepId?: number) {
   scenesLoading.value = true
   try {
-    const res = await scenesApi.list({ size: 200 })
+    const res = await scenesApi.list({ size: 100 })
     allScenes.value = res.items ?? []
     const targetId = keepId ?? cur.value?.id
     if (targetId && allScenes.value.some((s) => s.id === targetId)) {
@@ -130,32 +135,62 @@ async function loadScenes(keepId?: number) {
 }
 
 // ── 总览 ─────────────────────────────────────────────────
+interface SceneOverviewPayload {
+  total?: number
+  bookable?: number
+  total_area?: number
+  total_capacity?: number
+  by_type?: { type: string; count: number }[]
+  by_status?: { status: string; label?: string; count: number }[]
+  facilities?: Record<string, number>
+  abnormal_facilities?: FacilityOut[]
+  bookings?: { today?: number; pending?: number }
+  upcoming_bookings?: BookingOut[]
+}
+
+const overviewData = ref<SceneOverviewPayload | null>(null)
 const damagedFacilities = ref<FacilityOut[]>([])
 const overviewBookings = ref<BookingOut[]>([])
 
 async function loadOverview() {
   try {
-    const [facRes, bkRes] = await Promise.all([
-      scenesApi.listFacilities({ abnormal: true, size: 50 }),
-      scenesApi.listBookings({ date_from: todayStr(), size: 10 }),
-    ])
-    damagedFacilities.value = facRes.items ?? []
-    overviewBookings.value = bkRes.items ?? []
+    const ov = (await scenesApi.overview()) as SceneOverviewPayload
+    overviewData.value = ov
+    damagedFacilities.value = ov.abnormal_facilities ?? []
+    overviewBookings.value = ov.upcoming_bookings ?? []
   } catch (e) {
     message.error(errMsg(e, '加载总览数据失败'))
   }
 }
 
 const statusCount = (s: SceneStatus) => allScenes.value.filter((x) => x.status === s).length
-const KPIS = computed(() => [
-  { l: '场景总数',   v: allScenes.value.length,       u: '个', k: '#2ED3E6' },
-  { l: '正式启用',   v: statusCount('active'),        u: '个', k: '#45E3A8' },
-  { l: '试运行',     v: statusCount('trial'),         u: '个', k: '#FFC15C' },
-  { l: '建设中',     v: statusCount('building'),      u: '个', k: '#5B9BFF' },
-  { l: '维护中',     v: statusCount('maint'),         u: '个', k: '#FFA940' },
-  { l: '场地总面积', v: allScenes.value.filter((s) => s.status !== 'retired').reduce((a, s) => a + Number(s.area || 0), 0).toLocaleString('en-US'), u: 'm²', k: '#B48CFF' },
-])
-const typeStats = computed(() => {
+const overviewStatusCount = (s: SceneStatus) => {
+  const row = overviewData.value?.by_status?.find((x) => x.status === s)
+  return row ? row.count : statusCount(s)
+}
+const overviewTotalCount = computed(() => overviewData.value?.total ?? allScenes.value.length)
+const overviewKpis = computed(() => {
+  const ov = overviewData.value
+  const totalArea = ov?.total_area ?? allScenes.value.filter((s) => s.status !== 'retired').reduce((a, s) => a + Number(s.area || 0), 0)
+  return [
+    { l: '场景总数',   v: ov?.total ?? allScenes.value.length, u: '个', k: '#2ED3E6' },
+    { l: '正式启用',   v: overviewStatusCount('active'),       u: '个', k: '#45E3A8' },
+    { l: '试运行',     v: overviewStatusCount('trial'),        u: '个', k: '#FFC15C' },
+    { l: '建设中',     v: overviewStatusCount('building'),     u: '个', k: '#5B9BFF' },
+    { l: '维护中',     v: overviewStatusCount('maint'),        u: '个', k: '#FFA940' },
+    { l: '场地总面积', v: Number(totalArea || 0).toLocaleString('en-US'), u: 'm²', k: '#B48CFF' },
+  ]
+})
+const overviewTypeStats = computed(() => {
+  const ovTypes = overviewData.value?.by_type
+  if (ovTypes?.length) {
+    return ovTypes.map((x) => ({
+      t: x.type,
+      c: typeColor(x.type),
+      n: x.count,
+      area: allScenes.value.filter((s) => s.type === x.type).reduce((a, s) => a + Number(s.area || 0), 0),
+    })).filter((x) => x.n > 0)
+  }
   const types = Array.from(new Set([...sceneTypes.value, ...allScenes.value.map((s) => s.type)]))
   return types
     .map((t) => ({
@@ -185,22 +220,35 @@ const cur = ref<SceneOut | null>(null)
 const curDetail = ref<SceneDetailOut | null>(null)
 const curFacilities = ref<FacilityOut[]>([])
 const curBookings = ref<BookingOut[]>([])
+const curDevices = ref<SceneDeviceOut[]>([])
 const detailLoading = ref(false)
-const detailTab = ref<'base' | 'lc' | 'facility'>('base')
+const detailTab = ref<'base' | 'lc' | 'facility' | 'devices'>('base')
 const planOpen = ref(false)
+const planEditing = ref(false)
+const planSaving = ref(false)
+const planJsonText = ref('')
+const planJsonErr = ref('')
+
+const assignOpen = ref(false)
+const unassignedLoading = ref(false)
+const assignSubmitting = ref(false)
+const unassignedDevices = ref<SceneDeviceOut[]>([])
+const assignSelectedIds = ref<number[]>([])
 
 async function loadSceneDetail(sceneId: number) {
   detailLoading.value = true
   try {
-    const [detail, facRes, bkRes] = await Promise.all([
+    const [detail, facRes, bkRes, devRes] = await Promise.all([
       scenesApi.get(sceneId),
       scenesApi.listFacilities({ scene_id: sceneId, size: 100 }),
       scenesApi.listBookings({ scene_id: sceneId, date_from: todayStr(), size: 10 }),
+      scenesApi.listDevices(sceneId),
     ])
     curDetail.value = detail
     if (detail.plan?.length) planCache[sceneId] = detail.plan
     curFacilities.value = facRes.items ?? []
     curBookings.value = bkRes.items ?? []
+    curDevices.value = devRes ?? []
   } catch (e) {
     message.error(errMsg(e, '加载场景详情失败'))
   } finally {
@@ -214,6 +262,14 @@ watch(() => cur.value?.id, (id) => {
     curDetail.value = null
     curFacilities.value = []
     curBookings.value = []
+    curDevices.value = []
+  }
+})
+
+watch(planOpen, (v) => {
+  if (!v) {
+    planEditing.value = false
+    planJsonErr.value = ''
   }
 })
 
@@ -221,6 +277,113 @@ const curPlan = computed(() => {
   if (curDetail.value?.plan?.length) return curDetail.value.plan
   return cur.value ? defaultPlan(cur.value.name) : []
 })
+
+const planPreviewItems = computed<PlanItem[]>(() => {
+  try {
+    const parsed = JSON.parse(planJsonText.value)
+    return Array.isArray(parsed) ? (parsed as PlanItem[]) : curPlan.value
+  } catch {
+    return curPlan.value
+  }
+})
+
+function startPlanEdit() {
+  planJsonText.value = JSON.stringify(curPlan.value, null, 2)
+  planJsonErr.value = ''
+  planEditing.value = true
+}
+
+async function savePlanEdit() {
+  if (!cur.value) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(planJsonText.value)
+  } catch (e) {
+    planJsonErr.value = `JSON 格式错误：${(e as Error).message}`
+    return
+  }
+  if (!Array.isArray(parsed)) {
+    planJsonErr.value = '平面图布局必须为元素数组（JSON Array）'
+    return
+  }
+  planJsonErr.value = ''
+  planSaving.value = true
+  try {
+    const updated = await scenesApi.savePlan(cur.value.id, {
+      plan: parsed as PlanItem[],
+      version: curDetail.value?.version,
+    })
+    curDetail.value = updated
+    if (updated.plan) planCache[cur.value.id] = updated.plan
+    planEditing.value = false
+    message.success('场景平面图已保存')
+  } catch (e) {
+    message.error(errMsg(e, '保存平面图失败'))
+    if (e instanceof ApiError && e.code === 40905 && cur.value) {
+      loadSceneDetail(cur.value.id)
+    }
+  } finally {
+    planSaving.value = false
+  }
+}
+
+async function loadUnassignedDevices() {
+  unassignedLoading.value = true
+  try {
+    const res = await devicesApi.list({ unassigned: true, size: 100 })
+    unassignedDevices.value = (res.items ?? []) as unknown as SceneDeviceOut[]
+  } catch (e) {
+    message.error(errMsg(e, '加载未分配设备失败'))
+  } finally {
+    unassignedLoading.value = false
+  }
+}
+
+function openAssignModal() {
+  assignSelectedIds.value = []
+  assignOpen.value = true
+  loadUnassignedDevices()
+}
+
+async function submitAssignDevices() {
+  if (!cur.value) return
+  if (!assignSelectedIds.value.length) {
+    message.warning('请至少选择一台设备')
+    return
+  }
+  assignSubmitting.value = true
+  try {
+    await scenesApi.assignDevices(cur.value.id, assignSelectedIds.value)
+    message.success(`已关联 ${assignSelectedIds.value.length} 台设备`)
+    assignOpen.value = false
+    await Promise.all([loadSceneDetail(cur.value.id), loadScenes(cur.value.id)])
+  } catch (e) {
+    message.error(errMsg(e, '关联设备失败'))
+  } finally {
+    assignSubmitting.value = false
+  }
+}
+
+function removeSceneDevice(d: SceneDeviceOut) {
+  if (!cur.value) return
+  const sceneId = cur.value.id
+  Modal.confirm({
+    title: `将「${d.name}」移出场景？`,
+    content: '移出后该设备将变为未分配场景状态，可重新关联到其他场景。',
+    okText: '确认移出',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      try {
+        await scenesApi.removeDevices(sceneId, [d.id])
+        message.success('已移出场景')
+        await Promise.all([loadSceneDetail(sceneId), loadScenes(sceneId)])
+      } catch (e) {
+        message.error(errMsg(e, '移出设备失败'))
+      }
+    },
+  })
+}
 
 // 新建 / 编辑场景
 const sceneFormOpen = ref(false)
@@ -560,7 +723,7 @@ const bkSummary = reactive({ total: 0, confirmed: 0, pending: 0, cancelled: 0 })
 
 async function loadBookingSummary() {
   try {
-    const res = await scenesApi.listBookings({ size: 200 })
+    const res = await scenesApi.listBookings({ size: 100 })
     const items = res.items ?? []
     bkSummary.total = res.total ?? items.length
     bkSummary.confirmed = items.filter((b) => b.status === 'confirmed').length
@@ -713,10 +876,22 @@ watch(tab, (t) => {
   }
 })
 
+let unsubSceneEvents: (() => void) | null = null
+
 onMounted(async () => {
   await loadOptions()
   await loadScenes()
   await loadOverview()
+  unsubSceneEvents = wsClient.subscribe('scene.events', () => {
+    loadOverview()
+    loadScenes(cur.value?.id)
+    if (cur.value?.id) loadSceneDetail(cur.value.id)
+  })
+})
+
+onBeforeUnmount(() => {
+  unsubSceneEvents?.()
+  unsubSceneEvents = null
 })
 </script>
 
@@ -734,7 +909,7 @@ onMounted(async () => {
             <a-button type="primary" size="small" @click="tab = 'lib'; openAddScene()"><PlusOutlined />新建场景</a-button>
           </div>
           <div class="ov-kpis">
-            <div v-for="k in KPIS" :key="k.l" class="ov-kpi" :style="{ '--k': k.k }">
+            <div v-for="k in overviewKpis" :key="k.l" class="ov-kpi" :style="{ '--k': k.k }">
               <small>{{ k.l }}</small><b>{{ k.v }}<em>{{ k.u }}</em></b><span class="kpi-line" />
             </div>
           </div>
@@ -747,18 +922,18 @@ onMounted(async () => {
           <div class="pp-panel ov-col">
             <div class="pp-panel-h"><h3>场景类型分布</h3></div>
             <div class="ov-typelist">
-              <div v-for="x in typeStats" :key="x.t" class="ov-typerow" :style="{ '--c': x.c }">
+              <div v-for="x in overviewTypeStats" :key="x.t" class="ov-typerow" :style="{ '--c': x.c }">
                 <div class="ov-typerow-label"><i :style="{ background: x.c }" />{{ x.t }}</div>
-                <div class="ov-typerow-bar"><div class="fill" :style="{ width: (allScenes.length ? (x.n / allScenes.length * 100) : 0) + '%' }" /></div>
-                <div class="ov-typerow-val">{{ x.n }}个 · {{ x.area.toLocaleString() }}m²</div>
+                <div class="ov-typerow-bar"><div class="fill" :style="{ width: (overviewTotalCount ? (x.n / overviewTotalCount * 100) : 0) + '%' }" /></div>
+                <div class="ov-typerow-val">{{ x.n }}个<template v-if="x.area > 0"> · {{ x.area.toLocaleString() }}m²</template></div>
               </div>
-              <div v-if="!typeStats.length" class="bz-empty">暂无场景数据</div>
+              <div v-if="!overviewTypeStats.length" class="bz-empty">暂无场景数据</div>
             </div>
             <div class="pp-panel-h" style="margin-top:auto;padding-top:10px;border-top:1px solid var(--line)"><h3>生命周期分布</h3><a class="r" style="font-size:12px;cursor:pointer" @click="tab='lib'">查看全部 →</a></div>
             <div class="ov-stages">
               <button v-for="st in LC_FLOW" :key="st" type="button" class="ov-stage" :style="{ '--c': statusMeta(st).c }" @click="tab='lib'; f.status = statusMeta(st).t">
                 <small>{{ statusMeta(st).t }}</small>
-                <b>{{ statusCount(st) }}<em>个</em></b>
+                <b>{{ overviewStatusCount(st) }}<em>个</em></b>
               </button>
             </div>
           </div>
@@ -787,7 +962,7 @@ onMounted(async () => {
                 <div class="ov-bk-date"><b>{{ b.booking_date.slice(8) }}</b><small>{{ +b.booking_date.slice(5,7) }}月</small></div>
                 <div class="ov-bk-main">
                   <div class="ov-bk-t"><b>{{ b.purpose || b.team }}</b><em>{{ bookStatusMeta(b.status).t }}</em></div>
-                  <small class="muted"><span class="mono">{{ b.time_start }}–{{ b.time_end }}</span> · {{ bookingSceneName(b) }}</small>
+                  <small class="muted"><span class="mono">{{ fmtTime(b.time_start) }}–{{ fmtTime(b.time_end) }}</span> · {{ bookingSceneName(b) }}</small>
                 </div>
               </div>
               <div v-if="!overviewBookings.length" class="bz-empty">暂无预约记录</div>
@@ -891,7 +1066,7 @@ onMounted(async () => {
 
           <div class="pp-panel sc-body">
             <div class="sc-tabs">
-              <button v-for="t in [{ k:'base',l:'基本档案' },{ k:'lc',l:'生命周期' },{ k:'facility',l:'设施清单' }]"
+              <button v-for="t in [{ k:'base',l:'基本档案' },{ k:'lc',l:'生命周期' },{ k:'facility',l:'设施清单' },{ k:'devices',l:'场景设备' }]"
                 :key="t.k" type="button" :class="{ on: detailTab===t.k }" @click="detailTab=t.k as any">{{ t.l }}</button>
             </div>
 
@@ -924,7 +1099,7 @@ onMounted(async () => {
                 <div class="lg-rows">
                   <div v-for="b in curBookings.slice(0,4)" :key="b.id" class="lg-row">
                     <span class="mono muted lg-col-date">{{ b.booking_date.slice(5) }}</span>
-                    <span class="mono lg-col-time">{{ b.time_start }}–{{ b.time_end }}</span>
+                    <span class="mono lg-col-time">{{ fmtTime(b.time_start) }}–{{ fmtTime(b.time_end) }}</span>
                     <b class="lg-col-purpose">{{ b.purpose || b.team }}</b>
                     <em :style="{ color: bookStatusMeta(b.status).c, fontSize:'12px', fontStyle:'normal', flex:'none' }">{{ bookStatusMeta(b.status).t }}</em>
                   </div>
@@ -970,6 +1145,35 @@ onMounted(async () => {
                 <template #bodyCell="{ column, record }">
                   <template v-if="column.key==='installed_at'"><span class="mono">{{ fmtDate(record.installed_at) }}</span></template>
                   <template v-else-if="column.key==='status'"><span :style="{ color: facStatusMeta(record.status).c }">{{ facStatusMeta(record.status).t }}</span></template>
+                </template>
+              </a-table>
+            </div>
+
+            <!-- 场景设备 -->
+            <div v-else-if="detailTab==='devices'" class="sc-tab-pane">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                <span class="muted" style="font-size:13px">当前关联 {{ curDevices.length }} 台设备</span>
+                <a-button type="primary" size="small" @click="openAssignModal"><PlusOutlined />关联设备</a-button>
+              </div>
+              <a-table :data-source="curDevices" :loading="detailLoading" row-key="id" size="small" :pagination="false"
+                :locale="{ emptyText: '该场景暂未关联设备' }"
+                :columns="[
+                  { title: '编号', dataIndex: 'code', width: 90 },
+                  { title: '设备名称', dataIndex: 'name', ellipsis: true },
+                  { title: '型号/类型', key: 'model', width: 150, ellipsis: true },
+                  { title: '状态', key: 'status', width: 85 },
+                  { title: '电量', key: 'battery', width: 75 },
+                  { title: '操作', key: 'action', width: 95 },
+                ]">
+                <template #bodyCell="{ column, record }">
+                  <template v-if="column.key==='model'">{{ record.model_name || record.category_name || '-' }}</template>
+                  <template v-else-if="column.key==='status'">
+                    <a-tag :color="record.status==='online'?'green':record.status==='fault'?'red':record.status==='maintenance'?'orange':'default'" style="margin:0">{{ record.status }}</a-tag>
+                  </template>
+                  <template v-else-if="column.key==='battery'"><span class="mono">{{ record.battery != null ? record.battery + '%' : '-' }}</span></template>
+                  <template v-else-if="column.key==='action'">
+                    <a style="color:#ff6b6b;font-size:12px;cursor:pointer" @click="removeSceneDevice(record as SceneDeviceOut)">移出场景</a>
+                  </template>
                 </template>
               </a-table>
             </div>
@@ -1144,8 +1348,8 @@ onMounted(async () => {
                   <div class="bk-cell-events">
                     <div v-for="b in bookingsOnDay(cell.date??'').slice(0,3)" :key="b.id"
                       class="bk-event" :style="{ '--ec': bookingSceneColor(b) }"
-                      :title="`${b.time_start}–${b.time_end} ${bookingSceneName(b)} · ${b.purpose || b.team}`">
-                      <span class="bk-event-time">{{ b.time_start }}</span>
+                      :title="`${fmtTime(b.time_start)}–${fmtTime(b.time_end)} ${bookingSceneName(b)} · ${b.purpose || b.team}`">
+                      <span class="bk-event-time">{{ fmtTime(b.time_start) }}</span>
                       <span class="bk-event-name">{{ b.purpose || b.team }}</span>
                     </div>
                     <div v-if="bookingsOnDay(cell.date??'').length>3" class="bk-event-more">
@@ -1166,7 +1370,7 @@ onMounted(async () => {
             <template v-if="selectedDate && selectedDayBookings.length">
               <div class="bk-day-list">
                 <div v-for="b in selectedDayBookings" :key="b.id" class="bk-day-item" :style="{ '--bc': bookingSceneColor(b) }">
-                  <div class="bk-day-time mono">{{ b.time_start }}–{{ b.time_end }}</div>
+                  <div class="bk-day-time mono">{{ fmtTime(b.time_start) }}–{{ fmtTime(b.time_end) }}</div>
                   <div class="bk-day-info">
                     <div class="bk-day-scene">{{ bookingSceneName(b) }}</div>
                     <div class="bk-day-purpose">{{ b.purpose || '-' }}</div>
@@ -1222,7 +1426,7 @@ onMounted(async () => {
             :columns="[{title:'场景',key:'scene',width:130,ellipsis:true},{title:'日期',dataIndex:'booking_date',width:105},{title:'时段',key:'time',width:130},{title:'使用单位',dataIndex:'team',width:110},{title:'用途',dataIndex:'purpose',ellipsis:true},{title:'状态',key:'status',width:90},{title:'创建人',dataIndex:'created_by_name',width:90},{title:'创建时间',key:'created_at',width:105},{title:'操作',key:'action',width:110,fixed:'right'}]">
             <template #bodyCell="{ column, record }">
               <template v-if="column.key==='scene'">{{ bookingSceneName(record as BookingOut) }}</template>
-              <template v-else-if="column.key==='time'"><span class="mono">{{ record.time_start }} – {{ record.time_end }}</span></template>
+              <template v-else-if="column.key==='time'"><span class="mono">{{ fmtTime(record.time_start) }} – {{ fmtTime(record.time_end) }}</span></template>
               <template v-else-if="column.key==='status'"><span :style="{ color:bookStatusMeta(record.status).c }">{{ bookStatusMeta(record.status).t }}</span></template>
               <template v-else-if="column.key==='created_at'"><span class="mono">{{ fmtDate(record.created_at) }}</span></template>
               <template v-else-if="column.key==='action'">
@@ -1320,9 +1524,49 @@ onMounted(async () => {
       </a-form>
     </a-modal>
 
-    <!-- 弹窗：平面图放大 -->
+    <!-- 弹窗：平面图查看与布局编辑 -->
     <a-modal v-model:open="planOpen" :title="`${cur?.name ?? ''} · 场景平面图`" :width="1100" :footer="null">
-      <div style="aspect-ratio:16/10;margin-top:12px"><ScenePlan :items="curPlan" /></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 12px">
+        <span class="muted" style="font-size:12px">坐标系 160 × 100（支持 SVG 区域、楼梯、斜坡、设备与点位）</span>
+        <div style="display:flex;gap:8px">
+          <a-button v-if="!planEditing" size="small" @click="startPlanEdit"><EditOutlined /> 编辑布局 (JSON)</a-button>
+          <template v-else>
+            <a-button size="small" @click="planEditing = false">取消编辑</a-button>
+            <a-button type="primary" size="small" :loading="planSaving" @click="savePlanEdit">保存布局</a-button>
+          </template>
+        </div>
+      </div>
+      <div v-if="planEditing" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch">
+        <div>
+          <a-textarea v-model:value="planJsonText" :rows="18" class="mono" style="font-size:12px" placeholder='[{"k":"zone","x":8,"y":8,"w":144,"h":84,"t":"主训练区"}]' />
+          <div v-if="planJsonErr" style="color:#ff6b6b;font-size:12px;margin-top:6px">{{ planJsonErr }}</div>
+        </div>
+        <div style="aspect-ratio:16/10;align-self:center;width:100%"><ScenePlan :items="planPreviewItems" /></div>
+      </div>
+      <div v-else style="aspect-ratio:16/10"><ScenePlan :items="curPlan" /></div>
+    </a-modal>
+
+    <!-- 弹窗：关联设备到场景 -->
+    <a-modal v-model:open="assignOpen" :title="`关联设备到「${cur?.name ?? ''}」`" :width="680" ok-text="确认关联" :confirm-loading="assignSubmitting" @ok="submitAssignDevices">
+      <div style="margin:8px 0 12px;display:flex;justify-content:space-between;align-items:center">
+        <span class="muted" style="font-size:12px">选择尚未分配场景的设备（共 {{ unassignedDevices.length }} 台可分配）</span>
+        <a-button size="small" @click="loadUnassignedDevices">刷新</a-button>
+      </div>
+      <a-table
+        :data-source="unassignedDevices"
+        :loading="unassignedLoading"
+        row-key="id"
+        size="small"
+        :pagination="{ pageSize: 8, size: 'small' }"
+        :row-selection="{ selectedRowKeys: assignSelectedIds, onChange: (keys: any[]) => (assignSelectedIds = keys.map(Number)) }"
+        :columns="[
+          { title: '编号', dataIndex: 'code', width: 90 },
+          { title: '设备名称', dataIndex: 'name', ellipsis: true },
+          { title: 'SN', dataIndex: 'sn', width: 120 },
+          { title: '类型', dataIndex: 'category_name', width: 90 },
+          { title: '状态', dataIndex: 'status', width: 80 },
+        ]"
+      />
     </a-modal>
   </ModuleShell>
 </template>
