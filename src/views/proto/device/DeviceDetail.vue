@@ -247,12 +247,12 @@ function del() {
                 <a-select v-if="cams.length" v-model:value="cam" size="small" class="dd-select"
                   :options="cams.map((c,i) => ({ value: i, label: c.label }))" />
                 <a-button v-if="selected?.whep_sub_url" size="small" @click="sub = !sub">{{ sub ? '子码流' : '主码流' }}</a-button>
-                <a-button type="text" size="small" :disabled="!liveView" title="重新连接" @click="video?.reconnect()"><ReloadOutlined /></a-button>
+                <a-button type="text" size="small" :disabled="!liveView || video?.preview" title="重新连接" @click="video?.reconnect()"><ReloadOutlined /></a-button>
                 <a-button type="text" size="small" :disabled="!liveView" title="全屏" @click="video?.full()"><ExpandOutlined /></a-button>
               </div>
             </div>
             <div class="dd-cam">
-              <WebRtcVideo v-if="liveView" ref="video" :url="liveView" :label="selected.label" fit="contain" />
+              <WebRtcVideo v-if="liveView" ref="video" :hud="false" :test-pattern="selected.testPattern" :url="liveView" :label="selected.label" fit="contain" />
               <div v-else class="dd-empty"><VideoCameraOutlined />{{ videoLoading ? '正在获取通道' : videoError || channelMessage(selected) }}</div>
               <small v-if="selected?.codec === 'H265'" class="dd-codec">H.265 · 当前浏览器可能不支持播放</small>
             </div>
@@ -273,9 +273,16 @@ function del() {
               </div>
               <div v-else class="dd-empty">该型号未声明概况指标</div>
             </section>
-            <section v-if="hasControls || safety" class="pp-panel dd-controls" :class="{ minimal: !hasControls }">
-              <div class="pp-panel-h"><h3>设备控制</h3><div class="r"><ControlPanel v-if="safety" :device-id="d.id" :desc="desc" :groups="['safety']" :headers="false" :cols="1" variant="compact" /></div></div>
-              <div v-if="hasControls" class="dd-ctrl"><ControlPanel :device-id="d.id" :desc="desc" :cols="2" :headers="false" :exclude="['safety']" variant="compact" /></div>
+            <section v-if="hasControls || safety" class="pp-panel dd-controls">
+              <div class="pp-panel-h">
+                <h3>设备控制</h3>
+                <ControlPanel v-if="safety" class="dd-safety" :device-id="d.id" :desc="desc"
+                  :groups="['safety']" :headers="false" variant="compact" />
+              </div>
+              <div v-if="hasControls" class="dd-ctrl">
+                <ControlPanel :device-id="d.id" :desc="desc" :headers="false"
+                  :exclude="['safety']" variant="compact" />
+              </div>
             </section>
           </div>
         </div>
@@ -396,6 +403,7 @@ function del() {
 </template>
 
 <style scoped>
+.dd { container: detail / inline-size; }
 .dd-head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
 .dd-back { font-size: 16px; color: var(--muted); flex: none; }
 .dd-ic { flex: none; width: 50px; height: 50px; overflow: hidden; display: grid; place-items: center;
@@ -410,31 +418,36 @@ function del() {
 .dd-t i { margin: 0 5px; font-style: normal; }
 .unavailable, .dd-codec, .warning b { color: #ffc15c !important; }
 .dd-fault { margin-bottom: 12px; }
-.dd-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(350px, 1fr); gap: 16px; margin-bottom: 16px; }
+.dd-grid { display: grid; grid-template-columns: minmax(0, min(48%, 700px)) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
 .dd-grid.solo { display: block; }
 .dd-media, .dd-console, .dd-controls { display: flex; flex-direction: column; min-width: 0; }
-.dd-media { overflow: hidden; }
-.dd-select { width: clamp(120px, 12vw, 210px); }
-.dd-cam { position: relative; flex: 1; aspect-ratio: 16 / 9; min-height: 260px; margin: 12px; background: #091524; border-radius: 7px; overflow: hidden; }
+.dd-grid .pp-panel-h { flex-wrap: wrap; padding-block: 8px; }
+.dd-grid .r { min-width: 0; flex-wrap: wrap; justify-content: flex-end; font-size: 12px; }
+.dd-select { width: clamp(130px, 15cqi, 210px); }
+.dd-cam { position: relative; flex: 1 0 auto; aspect-ratio: 16 / 9; margin: 12px; background: #091524; border-radius: 7px; overflow: hidden; }
 .dd-cam > :deep(.rtv) { position: absolute; inset: 0; }
 .dd-codec { position: absolute; left: 12px; bottom: 10px; }
 .dd-empty { height: 100%; min-height: 90px; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--muted); }
 .dd-empty :deep(.anticon) { font-size: 30px; color: var(--faint); }
-.dd-console { gap: 14px; }
-.dd-grid .r { font-size: 12px; }
-.dd-kpis { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding: 5px 0; }
-.dd-kpis > div { padding: 10px 18px; }
-.dd-kpis > div:nth-child(odd) { border-right: 1px solid var(--line); }
+.dd-console { gap: 14px; container: console / inline-size; }
+.dd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr)); row-gap: 12px; padding: 14px 0; }
+.dd-kpis > div { padding: 0 14px; min-width: 0; overflow-wrap: anywhere; }
+.dd-kpis > div + div { border-left: 1px solid var(--line); }
+@container console (width < 446px) {
+  .dd-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dd-kpis > div:nth-child(odd) { border-left: 0; }
+}
 .dd-kpis small { display: flex; gap: 7px; align-items: center; color: var(--muted); font-size: 12px; }
 .dd-kpis small :deep(.anticon) { color: var(--cyan); font-size: 14px; }
 .dd-kpis b { display: block; margin-top: 3px; font-size: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dd-kpis b, .dd-data b { color: var(--title); font-weight: 600; }
 .dd-kpis em, .dd-data em { font: 12px var(--mono, monospace); margin-left: 4px; color: var(--muted); }
-.dd-controls { flex: 1; min-height: 204px; }
-.dd-controls.minimal { min-height: 0; flex: none; }
-.dd-ctrl { position: absolute; inset: 49px 0 0; overflow: auto; }
+.dd-controls { flex: 1; }
+.dd-controls .pp-panel-h:only-child { border: 0; }
+.dd-safety { flex: 1 1 224px; margin-left: auto; min-width: 0; max-width: 100%; }
+.dd-safety :deep(.cp-items) { justify-content: flex-end; }
+.dd-ctrl { padding: 12px 16px 14px; max-height: clamp(290px, 40vh, 480px); overflow: auto; }
 .solo .dd-console { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(390px,100%), 1fr)); }
-.solo .dd-ctrl { position: static; }
 .dd-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .dd-filters button { padding: 4px 13px; background: transparent; border: 1px solid transparent; font: inherit; color: var(--muted); cursor: pointer; border-radius: 5px; }
 .dd-filters button:hover, .dd-filters button.active { color: var(--cyan); background: rgba(46,211,230,.09); border-color: rgba(46,211,230,.22); }
@@ -443,10 +456,6 @@ function del() {
 .dd-data b { font-size: 15px; text-align: right; overflow-wrap: anywhere; }
 .dd-more { padding: 4px 18px 14px; }
 
-.dd-ctrl { padding: 12px 16px; }
-.dd-controls .r { min-width: 116px; }
-.dd-controls .r :deep(.cp) { width: 100%; }
-.dd-ctrl :deep(.cp-btn:only-child) { grid-column: 1 / -1; }
 .dd-chess { display: grid; place-items: center; padding: 20px 24px; }
 .dd-plug { padding-bottom: 10px; }
 .dd-plug h4 { margin: 14px 0 8px; font-size: 13px; color: var(--title); font-weight: 600; }
@@ -454,10 +463,10 @@ function del() {
 .dd-plug-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .dd-desc { margin-top: 4px; }
 
-@media (max-width: 1120px) {
-  .dd-grid { grid-template-columns: 1fr; }
-  .dd-ctrl { position: static; }
-  .dd-media .pp-panel-h { flex-wrap: wrap; padding: 10px; }
+@container detail (width < 820px) {
+  .dd-grid { grid-template-columns: minmax(0, 1fr); }
+  .dd-cam { flex: none; max-height: 35vh; }
+  .dd-ctrl { max-height: none; }
 }
 @media (max-width: 960px) {
   .dd-plug-cols { grid-template-columns: 1fr; }

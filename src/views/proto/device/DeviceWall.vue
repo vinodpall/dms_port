@@ -9,7 +9,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { SearchOutlined, ExpandOutlined, CompressOutlined, CloseOutlined, StarOutlined, StarFilled } from '@ant-design/icons-vue'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
-import { videoApi, channelMessage } from '@/api/video'
+import { videoApi, channelMessage, isTestPattern } from '@/api/video'
 import { wsClient } from '@/api/ws'
 import { fleet } from './store'
 import { TYPE_META } from '@/models/device'
@@ -18,7 +18,7 @@ const MAX = 32
 const groups = ref<Awaited<ReturnType<typeof videoApi.wall>>>([])
 const channels = computed(() => groups.value.flatMap(g => g.channels.filter(c => c.device_id != null).map(c => ({
   key: String(c.id), dev: String(c.device_id), name: c.device_name || g.name, cam: c.name || c.video_key,
-  status: c.status, url: c.whep_url, sub: c.whep_sub_url, reason: channelMessage(c),
+  testPattern: isTestPattern(c), status: c.status, url: c.whep_url, sub: c.whep_sub_url, reason: channelMessage(c),
 }))))
 let revision = 0
 async function refreshWall() {
@@ -171,7 +171,7 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
         <div v-else class="dw-body" :class="{ feat: isFeat }" :style="isFeat ? { gridTemplateColumns: `${mainW}px minmax(0, 1fr)` } : undefined">
           <div v-if="isFeat" class="dw-mainw">
             <div v-for="(c, i) in cells.slice(0, 1)" :key="c.key" class="dw-cell" :class="{ act: active === c.key, main: true }" @click="active = c.key" @dblclick="dbl(c.key)">
-            <WebRtcVideo v-if="c.url && !c.reason" :url="maxKey === c.key ? c.url : c.sub || c.url" :hud="false" fit="contain" />
+            <WebRtcVideo v-if="c.url && !c.reason" :test-pattern="c.testPattern" :label="c.cam" :url="maxKey === c.key ? c.url : c.sub || c.url" :hud="false" fit="contain" />
             <div v-else class="dw-off">{{ c.reason }}</div>
             <div class="dw-hud"><span><i :style="{ background: STATUS[c.status]?.c ?? '#8EA6BE' }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + 1).padStart(2, '0') }}</em></div>
             <div class="dw-act" @click.stop @dblclick.stop>
@@ -183,7 +183,7 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
           </div>
           <div class="dw-grid" :style="gridStyle">
             <div v-for="(c, i) in subs" :key="c.key" class="dw-cell" :class="{ act: active === c.key, main: false }" @click="active = c.key" @dblclick="dbl(c.key)">
-            <WebRtcVideo v-if="c.url && !c.reason" :url="maxKey === c.key ? c.url : c.sub || c.url" :hud="false" fit="contain" />
+            <WebRtcVideo v-if="c.url && !c.reason" :test-pattern="c.testPattern" :label="c.cam" :url="maxKey === c.key ? c.url : c.sub || c.url" :hud="false" fit="contain" />
             <div v-else class="dw-off">{{ c.reason }}</div>
             <div class="dw-hud"><span><i :style="{ background: STATUS[c.status]?.c ?? '#8EA6BE' }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + (isFeat ? 2 : 1)).padStart(2, '0') }}</em></div>
             <div class="dw-act" @click.stop @dblclick.stop>
@@ -235,6 +235,7 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
 .dw-cell.main { border-color: rgba(255,193,92,.6); }
 .dw-cell.empty { display: grid; place-items: center; font-size: 12px; color: rgba(142,166,190,.5); cursor: default; border-style: dashed; }
 .dw-off { position: absolute; inset: 22px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--muted); font-size: 13px; } .dw-off small { font-size: 11px; color: var(--faint); }
+.dw-cell :deep(.rtv-preview-label) { display: none; }
 .dw-hud { position: absolute; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; align-items: center; padding: 5px 8px; font-size: 11.5px; color: #E6F7FB; background: linear-gradient(rgba(0,0,0,.55), transparent); pointer-events: none; }
 .dw-hud span { flex: 1; min-width: 0; display: block; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .dw-hud i { display: inline-block; vertical-align: middle; margin: -2px 6px 0 0; width: 6px; height: 6px; border-radius: 50%; } .dw-hud em { flex: none; margin-left: 6px; font-style: normal; font-size: 11px; opacity: .7; }
 .dw-act { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }

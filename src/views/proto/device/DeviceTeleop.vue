@@ -18,7 +18,6 @@ const props = defineProps<{ device: Device }>()
 const emit = defineEmits<{ exit: [] }>()
 const d = computed(() => props.device)
 const m = computed(() => modelOf(d.value))
-const cam = ref(0)
 
 /* 速度档：按型号最高速度的比例 */
 const GEARS = [{ k: 0, l: '低速', r: 0.25 }, { k: 1, l: '中速', r: 0.5 }, { k: 2, l: '高速', r: 1 }]
@@ -27,7 +26,7 @@ const desc = computed(() => runtimeDescriptorOf(d.value.id || d.value.modelCode 
 const rt = computed(() => rtOf(d.value))
 const joy = computed(() => desc.value.controls.find((c) => c.kind === 'joystick'))
 const vmax = computed(() => joy.value?.maxSpeed ?? (parseFloat(m.value?.spec.speed ?? '1') || 1))
-const { cams, selected } = useDeviceVideo(computed(() => d.value.id), desc)
+const { cams, selected, cam } = useDeviceVideo(computed(() => d.value.id), desc)
 const session = useSession()
 const hud = computed(() => fieldsBy(desc.value, 'hud').filter((f) => f.key !== 'speed' && f.type !== 'pose2d').map((f) => ({ f, ...fmtField(f, rt.value?.values[f.key]) })))
 const estopCtl = computed(() => desc.value.controls.find((c) => c.key === 'estop'))
@@ -210,7 +209,7 @@ const exit = () => {
 
     <div class="to-body" :class="{ solo: !ctlN }">
       <main class="to-view">
-        <WebRtcVideo v-if="selected?.whep_url && !channelMessage(selected)" :url="selected.whep_url" fit="contain" :hud="false" />
+        <WebRtcVideo v-if="selected?.whep_url && !channelMessage(selected)" :test-pattern="selected.testPattern" :label="selected.label" :url="selected.whep_url" fit="contain" :hud="false" />
         <div v-else class="to-empty">{{ channelMessage(selected) }}</div>
         <div v-if="cams.length > 1" class="to-cams"><button v-for="(c, i) in cams" :key="c.label" type="button" :class="{ on: cam === i }" @click="cam = i">{{ c.label }}</button></div>
         <div v-if="hud.length" class="to-st mono"><span v-for="h in hud" :key="h.f.key"><small>{{ h.f.label }}</small><b :class="{ low: h.warn }">{{ h.text }}<em>{{ h.unit ?? '' }}</em></b></span></div>
@@ -255,6 +254,7 @@ const exit = () => {
 .to-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; } .to-body.solo { grid-template-columns: 1fr; }
 .to-empty { display: grid; height: 100%; place-items: center; color: var(--muted); }
 .to-view { position: relative; overflow: hidden; background: #000; }
+.to-view :deep(.rtv-preview-label), .to-view :deep(.rtv-stop) { top: 58px; bottom: auto; left: 16px; }
 .to-view > :deep(svg) { width: 100%; height: 100%; display: block; }
 .glass { background: rgba(6,14,26,.55); border: 1px solid rgba(46,211,230,.22); border-radius: 12px; backdrop-filter: blur(6px); }
 .to-cams { position: absolute; left: 16px; top: 16px; display: flex; gap: 6px; }

@@ -12,7 +12,7 @@ import {
   BellOutlined,
 } from '@ant-design/icons-vue'
 import MapSlot from './MapSlot.vue'
-import { channelMessage } from '@/api/video'
+import { channelMessage, isTestPattern } from '@/api/video'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
 import LogList from '@/components/plugin/LogList.vue'
@@ -216,10 +216,11 @@ async function toggleNavQuick(modeLabel: string) {
 const cams = computed(() => (home.value?.video ?? []).map((v, i) => ({
   k: v.key || String(v.channel_id ?? i),
   t: v.label || v.name || '相机 ' + (i + 1),
+  testPattern: isTestPattern(v, curDevice.value?.plugin_id ?? desc.value.pluginId),
   reason: channelMessage(v), url: v.whep_url, sub: v.whep_sub_url, codec: v.codec,
 })))
 const camBox: Record<string, HTMLDivElement | null> = {}
-const camRef: Record<string, { reconnect: () => void } | null> = {}
+const camRef = reactive<Record<string, InstanceType<typeof WebRtcVideo> | null>>({})
 const subStream = reactive<Record<string, boolean>>({})
 const toggleSub = (k: string) => {
   subStream[k] = !subStream[k]
@@ -253,7 +254,7 @@ const fullMap = () => {
         <div class="pp-panel-h"><h3>实时视频</h3></div>
         <div class="hm-vlist">
           <div v-for="c in cams" :key="c.k" :ref="(el) => (camBox[c.k] = el as HTMLDivElement)" class="hm-box hm-vbox">
-            <WebRtcVideo v-if="!c.reason && c.url" :ref="(el) => (camRef[c.k] = el as any)" :url="subStream[c.k] && c.sub || c.url" :label="c.t" fit="contain" />
+            <WebRtcVideo v-if="!c.reason && c.url" :ref="(el) => (camRef[c.k] = el as any)" :test-pattern="c.testPattern" :url="subStream[c.k] && c.sub || c.url" :label="c.t" fit="contain" />
             <div v-else class="hm-empty">
               {{ c.t }} · {{ c.reason }}
             </div>
@@ -262,7 +263,7 @@ const fullMap = () => {
                 <button type="button" class="tx" :disabled="!on || !c.url" @click="toggleSub(c.k)">{{ subStream[c.k] ? '子' : '主' }}</button>
               </a-tooltip>
               <a-tooltip title="手动重连">
-                <button type="button" :disabled="!on || !c.url" @click="camRef[c.k]?.reconnect()"><ReloadOutlined /></button>
+                <button type="button" :disabled="!on || !c.url || camRef[c.k]?.preview" @click="camRef[c.k]?.reconnect()"><ReloadOutlined /></button>
               </a-tooltip>
               <a-tooltip :title="fs === c.k ? '退出全屏' : '全屏'">
                 <button type="button" @click="toggleFull(c.k)"><CompressOutlined v-if="fs === c.k" /><ExpandOutlined v-else /></button>

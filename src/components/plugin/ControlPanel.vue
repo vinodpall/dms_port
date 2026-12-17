@@ -87,7 +87,7 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 </script>
 
 <template>
-  <div class="cp" :class="variant">
+  <div class="cp" :class="[variant, { adaptive: variant === 'compact' && scope === 'device' }]">
     <div v-if="!sections.length" class="cp-empty">该设备未声明可执行的控制项</div>
     <section v-for="s in sections" :key="s.g" class="cp-sec">
       <h5 v-if="headers && variant !== 'compact'"><i :style="{ background: groupColor(s.g) }" />{{ s.label }}<small>{{ s.items.length }}</small></h5>
@@ -100,7 +100,7 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
               <b>{{ c.label }}</b>
               <small>{{ running(c) ? '执行中…' : !cs(c).enabled ? cs(c).reason : c.desc ?? (c.params?.length ? `可设置 ${c.params.map((p) => p.label).join('、')}` : '点击执行') }}</small>
             </button>
-            <button v-else type="button" class="cp-btn" :class="{ danger: c.danger, busy: running(c), stop: c.group === 'safety', rich: richBtn }" :style="richBtn ? { '--ac': btnColor(s, c) } : {}" :disabled="!cs(c).enabled" @click="click(c)">
+            <button v-else type="button" class="cp-btn" :class="{ danger: c.danger, busy: running(c), stop: c.group === 'safety', emergency: c.key === 'estop', rich: richBtn }" :style="richBtn ? { '--ac': btnColor(s, c) } : {}" :disabled="!cs(c).enabled" @click="click(c)">
               <LoadingOutlined v-if="running(c)" />
               <template v-else-if="richBtn">
                 <span class="rb-ic"><component :is="ICONS[c.icon ?? ''] ?? ThunderboltOutlined" /></span>
@@ -176,6 +176,19 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .cp-btn.stop:not(:disabled) { color: #fff; background: linear-gradient(135deg, #D94545, #B83030); border-color: #EE5E5E; box-shadow: 0 2px 10px rgba(217,69,69,.28); font-weight: 600; letter-spacing: 1px; }
 .cp-btn.stop:hover:not(:disabled) { background: linear-gradient(135deg, #E65050, #C93838); border-color: #FF7878; }
 .cp-btn.stop:disabled { color: rgba(255,176,176,.45); background: rgba(217,69,69,.1); border-color: rgba(255,122,122,.2); }
+/* 设备详情的插件控件按实际可用宽度换行，标题栏和正文都参与正常布局。 */
+.adaptive .cp-items { display: flex; flex-wrap: wrap; }
+.adaptive .cp-btn, .adaptive .cp-tg { flex: 1 1 156px; min-width: 0; overflow-wrap: anywhere; }
+.adaptive .cp-btn { width: auto; height: auto; min-height: 34px; white-space: normal; padding-block: 5px; }
+.adaptive .cp-btn.stop { flex: 0 1 auto; min-width: min(106px, 100%); }
+.adaptive .cp-btn.stop:not(.emergency):not(:disabled) { background: rgba(217,69,69,.09); border-color: rgba(255,122,122,.65); color: #ffacac; box-shadow: none; }
+.adaptive .cp-btn.stop:not(.emergency):hover:not(:disabled) { background: rgba(217,69,69,.24); }
+.adaptive .cp-row { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+.adaptive .cp-row > span { max-width: 100%; }
+.adaptive .cp-row :deep(.ant-radio-group) { display: flex; max-width: 100%; }
+.adaptive .cp-row :deep(.ant-radio-button-wrapper) { display: grid; place-items: center; min-width: 0; height: auto; min-height: 26px; line-height: 1.4; white-space: normal; text-align: center; padding: 3px 7px; }
+.adaptive .cp-row.sl :deep(.ant-slider) { flex-basis: 100px; }
+.adaptive .cp-tg :deep(.ant-switch) { flex-shrink: 0; }
 /* richBtn：两行彩色卡片按钮 */
 .cp-btn.rich { flex-direction: row; align-items: center; justify-content: flex-start; height: auto; min-height: 60px; padding: 10px 12px; gap: 10px; text-align: left; border-color: color-mix(in srgb, var(--ac, var(--cyan)) 35%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--ac, var(--cyan)) 8%, transparent), rgba(46,211,230,.02)); white-space: normal; }
 .cp-btn.rich:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ac, var(--cyan)) 60%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--ac, var(--cyan)) 16%, transparent), rgba(46,211,230,.06)); transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.3); }
