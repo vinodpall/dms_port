@@ -5,13 +5,13 @@ import { LoadingOutlined, CheckCircleFilled, CloseCircleFilled, ClockCircleOutli
 import { cmdsOf } from '@/plugins/runtime'
 const props = withDefaults(defineProps<{ deviceId: string; limit?: number }>(), { limit: 50 })
 const list = computed(() => cmdsOf(props.deviceId).slice(0, props.limit))
-const ST: Record<string, { t: string; c: string }> = { accepted: { t: '已下发', c: '#8EA6BE' }, running: { t: '执行中', c: '#2ED3E6' }, succeeded: { t: '成功', c: '#45E3A8' }, failed: { t: '失败', c: '#FF7A7A' }, timeout: { t: '超时', c: '#FFC15C' } }
+const ST: Record<string, { t: string; c: string }> = { unknown: { t: '待确认', c: '#FFC15C' }, accepted: { t: '已下发', c: '#8EA6BE' }, running: { t: '执行中', c: '#2ED3E6' }, succeeded: { t: '成功', c: '#45E3A8' }, failed: { t: '失败', c: '#FF7A7A' }, timeout: { t: '超时', c: '#FFC15C' } }
 </script>
 <template>
   <ul v-if="list.length" class="cl">
     <li v-for="r in list" :key="r.requestId">
       <span class="ic" :style="{ color: ST[r.status].c }"><LoadingOutlined v-if="r.status === 'running'" /><CheckCircleFilled v-else-if="r.status === 'succeeded'" /><CloseCircleFilled v-else-if="r.status === 'failed' || r.status === 'timeout'" /><ClockCircleOutlined v-else /></span>
-      <div class="b"><b>{{ r.label }}</b><small v-if="r.paramText">{{ r.paramText }}</small><small v-if="r.status === 'failed'" class="err">{{ r.message }}</small></div>
+      <div class="b"><b>{{ r.label }}</b><small v-if="r.paramText">{{ r.paramText }}</small><small :class="{ err: ['failed', 'timeout'].includes(r.status) }" v-if="r.message">{{ r.message }}</small></div>
       <div class="m"><em :style="{ color: ST[r.status].c }">{{ ST[r.status].t }}</em><small class="mono">{{ r.at.slice(11) }}{{ r.costMs ? ` · ${(r.costMs / 1000).toFixed(1)}s` : '' }}</small></div>
     </li>
   </ul>

@@ -8,9 +8,9 @@
 /** 能力标签：决定页面上显示哪些面板、菜单；前端不认识的能力直接忽略（custom:* 为专用扩展面板） */
 export type Capability =
   | 'status' | 'telemetry' | 'location' | 'video' | 'teleop' | 'posture' | 'action' | 'skill'
-  | 'charge' | 'navigation' | 'task' | 'alarm' | 'log' | 'map' | 'voice' | `custom:${string}`
+  | 'charge' | 'navigation' | 'task' | 'alarm' | 'log' | 'map' | 'inspect' | 'voice' | `custom:${string}`
 
-export type FieldType = 'number' | 'percent' | 'string' | 'boolean' | 'enum' | 'duration' | 'pose2d' | 'gps'
+export type FieldType = 'number' | 'percent' | 'string' | 'boolean' | 'enum' | 'duration' | 'pose2d' | 'pose3d' | 'list' | 'gps'
 /** 字段展示位置：kpi 首页指标 · card 设备卡片 · detail 详情 · chart 曲线 · map 地图 · hud 遥操作画面 */
 export type Display = 'kpi' | 'card' | 'detail' | 'chart' | 'map' | 'hud'
 /** 标准语义：平台据此做通用统计/告警，与 key 命名无关 */
@@ -32,7 +32,7 @@ export interface TelemetryField {
   sim?: { min?: number; max?: number; drift?: number; values?: string[] }
 }
 
-export type ControlKind = 'button' | 'toggle' | 'select' | 'slider' | 'joystick'
+export type ControlKind = 'button' | 'form' | 'toggle' | 'select' | 'slider' | 'joystick'
 /** 控件分组，对应能力面板 */
 export type ControlGroup = 'safety' | 'posture' | 'action' | 'skill' | 'charge' | 'navigation' | 'task' | 'voice' | 'teleop' | 'system' | 'flight'
 
@@ -62,7 +62,7 @@ export interface ControlDef {
   axes?: string[]; maxSpeed?: number; heartbeatMs?: number
   /** 执行参数：前端自动生成参数表单 */
   params?: ParamDef[]
-  /** toggle/select/slider 当前值在状态 values 中的键 */
+  /** toggle/select/slider 当前值在状态 controls 中的键 */
   stateKey?: string
   /** toggle 开/关两态的显示名 */
   onLabel?: string; offLabel?: string
@@ -84,7 +84,7 @@ export interface Descriptor {
   capabilities: Capability[]
   telemetry: TelemetryField[]
   controls: ControlDef[]
-  video?: { key: string; label: string; ir?: boolean }[]
+  video?: { key: string; label: string; protocol?: string; ir?: boolean }[]
   navigation?: { mapType: 'grid2d' | 'pointcloud' | 'gps'; supports: string[] }
   task?: { types: string[]; pointActions: string[]; pointParams?: ParamDef[] }
   connection: ConnField[]
@@ -125,7 +125,7 @@ export interface DeviceState {
   task?: Record<string, any> | null
 }
 
-export type CmdStatus = 'accepted' | 'running' | 'succeeded' | 'failed' | 'timeout'
+export type CmdStatus = 'accepted' | 'running' | 'succeeded' | 'failed' | 'timeout' | 'unknown'
 export interface CommandRecord {
   requestId: string
   deviceId: string
@@ -158,6 +158,7 @@ export const CAP_META: Record<string, { label: string; color: string; desc: stri
   alarm: { label: '告警', color: '#FF7A7A', desc: '异常事件与告警上报', device: true, biz: true },
   log: { label: '设备日志', color: '#B6CADC', desc: '设备运行日志', device: true, biz: true },
   map: { label: '地图管理', color: '#5B9BFF', desc: '地图采集与编辑', device: false, biz: true },
+  inspect: { label: '巡检', color: '#2ED3E6', desc: '巡检作业与记录', device: true, biz: true },
   voice: { label: '语音', color: '#E58BFF', desc: '语音播报 / 对讲', device: true, biz: true },
   'custom:chess': { label: '棋局', color: '#FFC15C', desc: '下棋机器人专用棋盘面板', device: true, biz: true },
   'custom:dock': { label: '机场', color: '#B48CFF', desc: '无人机机场舱盖与充电', device: true, biz: true },

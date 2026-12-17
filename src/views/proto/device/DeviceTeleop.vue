@@ -3,12 +3,15 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import { ArrowLeftOutlined } from '@ant-design/icons-vue'
-import CamShot from '@/views/proto/biz/CamShot.vue'
+import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
+import { useDeviceVideo } from '@/composables/deviceVideo'
+import { channelMessage } from '@/api/video'
+import { useSession } from '@/stores/session'
 import { TYPE_META, type Device } from '@/models/device'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
 import LogList from '@/components/plugin/LogList.vue'
 import { wsClient } from '@/api/ws'
-import { execute, fieldsBy, fmtField, runtimeDescriptorOf, stateOf, teleopOwner, watchDeviceWs } from '@/plugins/runtime'
+import { ctrlState, execute, fieldsBy, fmtField, runtimeDescriptorOf, stateOf, teleopOwner, watchDeviceWs } from '@/plugins/runtime'
 import { loadDeviceDetailBundle, modelOf, rtOf } from './store'
 
 const props = defineProps<{ device: Device }>()
@@ -24,8 +27,9 @@ const desc = computed(() => runtimeDescriptorOf(d.value.id || d.value.modelCode 
 const rt = computed(() => rtOf(d.value))
 const joy = computed(() => desc.value.controls.find((c) => c.kind === 'joystick'))
 const vmax = computed(() => joy.value?.maxSpeed ?? (parseFloat(m.value?.spec.speed ?? '1') || 1))
-const cams = computed(() => desc.value.video?.map((x) => ({ label: x.label, ir: !!x.ir })) ?? m.value?.cameras.map((c) => ({ label: c, ir: c === '红外' })) ?? [{ label: '前视', ir: false }])
-const hud = computed(() => fieldsBy(desc.value, 'hud').filter((f) => f.key !== 'speed' && f.type !== 'pose2d').map((f) => ({ f, ...fmtField(f, rt.value.values[f.key]) })))
+const { cams, selected } = useDeviceVideo(computed(() => d.value.id), desc)
+const session = useSession()
+const hud = computed(() => fieldsBy(desc.value, 'hud').filter((f) => f.key !== 'speed' && f.type !== 'pose2d').map((f) => ({ f, ...fmtField(f, rt.value?.values[f.key]) })))
 const estopCtl = computed(() => desc.value.controls.find((c) => c.key === 'estop'))
 const ME = '你'
 const ctlN = computed(() => desc.value.controls.filter((c) => c.kind !== 'joystick' && !['safety', 'teleop', 'navigation', 'task'].includes(c.group)).length)
@@ -45,20 +49,23 @@ const move = (e: PointerEvent) => {
   const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
   v.x = x; v.y = y
 }
-const down = (e: PointerEvent) => { if (stopped.value) return; drag = true; (e.target as HTMLElement).setPointerCapture?.(e.pointerId); move(e) }
+const down = (e: PointerEvent) => { if (stopped.value || !teleopActive.value) return; drag = true; (e.target as HTMLElement).setPointerCapture?.(e.pointerId); move(e) }
 const up = () => { drag = false; v.x = 0; v.y = 0; sendZero() }
 
 /* 急停 */
 const stopped = ref(false)
-const estop = () => {
-  if (estopCtl.value) execute(d.value.id, estopCtl.value, undefined, { operator: ME, silent: true }).catch(() => {})
+const stopStatus = ref('')
+async function estop() {
+  const c = estopCtl.value
+  if (!c || stopped.value) return
   stopped.value = true
-  v.x = 0; v.y = 0
-  keys.clear()
-  sendZero()
-  message.error(`${d.value.name} 已急停`)
+  stopStatus.value = '急停请求中'
+  resetInput()
+  try {
+    const rec = await execute(d.value.id, c)
+    stopStatus.value = rec.status === 'succeeded' ? '设备已确认急停' : '急停未确认，请核对现场状态'
+  } catch (e) { stopStatus.value = '急停未确认 · ' + (e as Error).message }
 }
-const resume = () => { stopped.value = false; message.success('已解除急停') }
 
 /* WebSocket 遥操作信令 */
 const numId = computed(() => d.value.numId ?? Number(d.value.id))
@@ -74,10 +81,7 @@ function buildAxes(vx: number, wz: number): Record<string, number> {
   if (axesList.includes('vy')) out.vy = 0
   if (axesList.includes('wz')) out.wz = wz
   if (axesList.includes('vz')) out.vz = 0
-  if (!Object.keys(out).length) {
-    out.vx = vx
-    out.wz = wz
-  }
+
   return out
 }
 
@@ -87,10 +91,22 @@ function sendZero() {
   wasMoving = false
 }
 
+function resetInput() {
+  keys.clear()
+  up()
+}
 const onKey = (e: KeyboardEvent, on: boolean) => {
+  if (!teleopActive.value) return
+  if (!on && keys.has(e.key.toLowerCase())) {
+    keys.delete(e.key.toLowerCase())
+    fromKeys()
+    if (!keys.size) sendZero()
+    return
+  }
   if ((e.target as HTMLElement)?.closest('input, textarea')) return
   const k = e.key.toLowerCase()
   if (k === ' ' && on) { e.preventDefault(); estop(); return }
+  if (exiting || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
   if (!'wasd'.includes(k) || k.length !== 1 || stopped.value) return
   on ? keys.add(k) : keys.delete(k)
   fromKeys()
@@ -99,55 +115,88 @@ const onKey = (e: KeyboardEvent, on: boolean) => {
 const kd = (e: KeyboardEvent) => onKey(e, true)
 const ku = (e: KeyboardEvent) => onKey(e, false)
 
+let exiting = false
+let disposed = false
+let starting = false
+function release() {
+  resetInput()
+  if (moveTimer !== null) window.clearInterval(moveTimer)
+  moveTimer = null
+  if (teleopActive.value || starting) {
+    teleopActive.value = false
+    starting = false
+    void wsClient.teleopStop(numId.value)
+    delete teleopOwner[d.value.id]
+  }
+}
+function leave(reason?: string) {
+  if (disposed) return
+  disposed = true
+  release()
+  if (reason) message.warning(reason)
+  emit('exit')
+}
+const stopErrors = wsClient.onTeleopError((id, reason) => {
+  if (!id || id === numId.value) leave(reason)
+})
+const onBlur = () => leave('已退出遥操作，请重新申请控制权')
+const onVisibility = () => { if (document.hidden) onBlur() }
 onMounted(async () => {
   window.addEventListener('keydown', kd)
   window.addEventListener('keyup', ku)
-  if (numId.value) {
-    await loadDeviceDetailBundle(numId.value).catch(() => {})
-    unsubWs = watchDeviceWs(d.value.id, numId.value, d.value.modelCode || d.value.modelId)
-    try {
-      const ack = await wsClient.teleopStart(numId.value)
-      if (!ack.ok) {
-        message.error(ack.message || '申请遥操作控制权失败')
-        emit('exit')
-        return
-      }
-      teleopActive.value = true
-      teleopOwner[d.value.id] = ME
-      const intervalMs = Math.max(50, joy.value?.heartbeatMs ?? 200)
-      moveTimer = window.setInterval(() => {
-        if (!teleopActive.value || !numId.value) return
-        if (stopped.value) return
-        const moving = Math.abs(v.x) > 0.01 || Math.abs(v.y) > 0.01
-        if (moving) {
-          const factor = GEARS[gear.value].r
-          wsClient.teleopMove(numId.value, buildAxes(+(v.y * factor).toFixed(3), +(-v.x * factor).toFixed(3)))
-          wasMoving = true
-        } else if (wasMoving) {
-          sendZero()
-        }
-      }, intervalMs)
-    } catch (e) {
-      message.error((e as Error).message || '遥操作连接失败')
-      emit('exit')
+  window.addEventListener('blur', onBlur)
+  document.addEventListener('visibilitychange', onVisibility)
+  try {
+    await loadDeviceDetailBundle(numId.value)
+    if (disposed) return
+    const stick = joy.value
+    if (!stick || !session.can('robots:control') || !ctrlState(d.value.id, stick).enabled ||
+      (stick.axes && !stick.axes.some(axis => axis === 'vx' || axis === 'wz'))) {
+      return leave('未声明可用摇杆或当前无遥操作权限')
     }
-  }
+    unsubWs = watchDeviceWs(numId.value)
+    starting = true
+    const ack = await wsClient.teleopStart(numId.value)
+    starting = false
+    if (disposed) {
+      if (ack.ok) void wsClient.teleopStop(numId.value)
+      return
+    }
+    if (!ack.ok) return leave(ack.message || '申请遥操作控制权失败')
+    teleopActive.value = true
+    teleopOwner[d.value.id] = ME
+    moveTimer = window.setInterval(() => {
+      if (!teleopActive.value) return
+      if (!ctrlState(d.value.id, stick).enabled || !session.can('robots:control')) return leave('设备已不可控制')
+      const factor = stopped.value ? 0 : GEARS[gear.value].r
+      const axes = buildAxes(+(v.y * factor).toFixed(3), +(-v.x * factor).toFixed(3))
+      if (!wsClient.teleopMove(numId.value, axes)) return leave('实时通道已断开')
+      wasMoving = !!(v.x || v.y)
+    }, stick.heartbeatMs || 200)
+  } catch (e) { leave((e as Error).message || '遥操作连接失败') }
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  release()
+  stopErrors()
+  unsubWs?.()
   window.removeEventListener('keydown', kd)
   window.removeEventListener('keyup', ku)
-  if (moveTimer !== null) window.clearInterval(moveTimer)
-  unsubWs?.()
-  unsubWs = null
-  if (teleopActive.value && numId.value) {
-    teleopActive.value = false
-    wsClient.teleopStop(numId.value).catch(() => {})
-  }
-  delete teleopOwner[d.value.id]
+  window.removeEventListener('blur', onBlur)
+  document.removeEventListener('visibilitychange', onVisibility)
 })
 
-const exit = () => Modal.confirm({ title: '退出遥操作？', content: '退出后设备将停止运动并释放控制权。', okText: '退出', cancelText: '继续操作', onOk: () => emit('exit') })
+const exit = () => {
+  if (exiting) return
+  exiting = true
+  resetInput()
+  Modal.confirm({
+    title: '退出遥操作？', content: '退出后设备将停止运动并释放控制权。',
+    okText: '退出', cancelText: '继续操作',
+    onOk: () => leave(), onCancel: () => { exiting = false },
+  })
+}
 </script>
 
 <template>
@@ -161,10 +210,11 @@ const exit = () => Modal.confirm({ title: '退出遥操作？', content: '退出
 
     <div class="to-body" :class="{ solo: !ctlN }">
       <main class="to-view">
-        <CamShot :seed="cam + 3" :ir="cams[cam]?.ir" />
+        <WebRtcVideo v-if="selected?.whep_url && !channelMessage(selected)" :url="selected.whep_url" fit="contain" :hud="false" />
+        <div v-else class="to-empty">{{ channelMessage(selected) }}</div>
         <div v-if="cams.length > 1" class="to-cams"><button v-for="(c, i) in cams" :key="c.label" type="button" :class="{ on: cam === i }" @click="cam = i">{{ c.label }}</button></div>
         <div v-if="hud.length" class="to-st mono"><span v-for="h in hud" :key="h.f.key"><small>{{ h.f.label }}</small><b :class="{ low: h.warn }">{{ h.text }}<em>{{ h.unit ?? '' }}</em></b></span></div>
-        <div v-if="joy" class="to-hud mono"><b>{{ speed.toFixed(1) }}</b><em>m/s</em><template v-if="rt.values.alt != null && d.type === 'uav'"><b class="s">{{ Number(rt.values.alt).toFixed(1) }}</b><em>m 高度</em></template></div>
+        <div v-if="joy" class="to-hud mono"><b>{{ speed.toFixed(1) }}</b><em>m/s</em><template v-if="rt?.values.alt != null && d.type === 'uav'"><b class="s">{{ Number(rt.values.alt).toFixed(1) }}</b><em>m 高度</em></template></div>
 
         <div v-if="joy" class="to-stick glass">
           <div ref="pad" class="pad" :class="{ dis: stopped }" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up">
@@ -173,11 +223,11 @@ const exit = () => Modal.confirm({ title: '退出遥操作？', content: '退出
           </div>
           <div class="to-gear"><button v-for="g in GEARS" :key="g.k" type="button" :class="{ on: gear === g.k }" @click="gear = g.k">{{ g.l }}</button></div>
         </div>
-        <div class="to-stop">
+        <div v-if="estopCtl" class="to-stop">
           <button type="button" :class="{ long: (estopCtl?.label ?? '').length > 2 }" @click="estop">{{ estopCtl?.label ?? '急停' }}</button>
           <small>空格键</small>
         </div>
-        <div v-if="stopped" class="to-stopped"><b>已急停</b><a-button size="small" @click="resume">解除急停</a-button></div>
+        <div v-if="stopped" class="to-stopped"><b>{{ stopStatus }}</b><a-button size="small" @click="leave()">退出遥操作</a-button></div>
       </main>
 
       <aside v-if="ctlN" class="to-side">
@@ -203,6 +253,7 @@ const exit = () => Modal.confirm({ title: '退出遥操作？', content: '退出
 .to-own { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 4px; font-size: 12px; color: #9FE6EF; background: rgba(46,211,230,.1); border: 1px solid rgba(46,211,230,.25); }
 .to-own i { width: 6px; height: 6px; border-radius: 50%; background: #45E3A8; box-shadow: 0 0 6px #45E3A8; }
 .to-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; } .to-body.solo { grid-template-columns: 1fr; }
+.to-empty { display: grid; height: 100%; place-items: center; color: var(--muted); }
 .to-view { position: relative; overflow: hidden; background: #000; }
 .to-view > :deep(svg) { width: 100%; height: 100%; display: block; }
 .glass { background: rgba(6,14,26,.55); border: 1px solid rgba(46,211,230,.22); border-radius: 12px; backdrop-filter: blur(6px); }

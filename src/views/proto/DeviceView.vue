@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 机器人设备管理：设备列表（含详情 / 遥操作）+ 型号管理 */
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { DashboardOutlined, DatabaseOutlined, AppstoreOutlined, VideoCameraOutlined, AlertOutlined, ApiOutlined } from '@ant-design/icons-vue'
 import ModuleShell from '@/components/proto/ModuleShell.vue'
 import type { Device, DeviceStatus, DeviceType } from '@/models/device'
@@ -13,7 +13,7 @@ import ModelLib from './device/ModelLib.vue'
 import DeviceWall from './device/DeviceWall.vue'
 import DeviceFaults from './device/DeviceFaults.vue'
 import PluginManager from './device/PluginManager.vue'
-import { initDeviceStore } from './device/store'
+import { initDeviceStore, teardownDeviceStore } from './device/store'
 
 document.title = '机器人设备管理 · 具身智能训练场'
 const MENU = [
@@ -25,12 +25,14 @@ const MENU = [
   { key: 'plugins', label: '接入插件', icon: ApiOutlined, group: '设备' },
 ]
 const tab = ref('dash')
+const detailRevision = ref(0)
 const detailId = ref<string | null>(null)
 watch(tab, () => { detailId.value = null })
 
 onMounted(() => {
   initDeviceStore()
 })
+onBeforeUnmount(teardownDeviceStore)
 
 /* 概览 → 列表（带筛选）/ 详情 */
 const preset = ref<{ type?: DeviceType; status?: DeviceStatus; model?: string; area?: string; sceneId?: number; n: number } | null>(null)
@@ -51,7 +53,7 @@ const edit = (d: Device) => { editing.value = d; formOpen.value = true }
   <ModuleShell v-model:active="tab" title="机器人设备管理" en="Robot Device" :menu="MENU">
     <DeviceDash v-if="tab === 'dash'" @list="toList" @open="openFromDash" @models="tab = 'models'" />
     <template v-else-if="tab === 'list'">
-      <DeviceDetail v-if="detailId" :id="detailId" @back="detailId = null" @teleop="teleop = $event" @edit="edit" />
+      <DeviceDetail v-if="detailId" :key="detailRevision" :id="detailId" @back="detailId = null" @teleop="teleop = $event" @edit="edit" />
       <DeviceList v-show="!detailId" :preset="preset" @open="detailId = $event.id" @teleop="teleop = $event" @edit="edit" @add="add" />
     </template>
     <DeviceWall v-else-if="tab === 'wall'" />
@@ -59,7 +61,7 @@ const edit = (d: Device) => { editing.value = d; formOpen.value = true }
     <DeviceFaults v-else-if="tab === 'faults'" />
     <PluginManager v-else-if="tab === 'plugins'" />
 
-    <DeviceForm v-model:open="formOpen" :device="editing" />
+    <DeviceForm @saved="detailRevision++" v-model:open="formOpen" :device="editing" />
     <DeviceTeleop v-if="teleop" :device="teleop" @exit="teleop = null" />
   </ModuleShell>
 </template>

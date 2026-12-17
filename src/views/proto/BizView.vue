@@ -22,7 +22,7 @@ import {
   bizLoading,
   bizReady,
   CAT_LABEL,
-  controlCurrentRun,
+  contextError, home,
   curDevice,
   curId,
   curNumId,
@@ -38,8 +38,10 @@ import {
   taskTypes,
   teardownBizWs,
 } from './biz/store'
-import { busyOf, execute } from '@/plugins/runtime'
+import { useSession } from '@/stores/session'
+import { busyOf, execute, ctrlState } from '@/plugins/runtime'
 
+const session = useSession()
 document.title = '机器人业务管理 · 具身智能训练场'
 
 onMounted(() => {
@@ -74,7 +76,7 @@ const PAGES = computed<Record<string, { t: string; d: string; tabs: { k: string;
   if (cap.map || cap.navigation) navTabs.push({ k: 'file', t: '文件管理' })
 
   const taskTabs: { k: string; t: string }[] = []
-  if (taskTypes.value.includes('track') || cap.navigation) taskTabs.push({ k: 'route', t: '循迹路线' })
+  if (taskTypes.value.includes('track')) taskTabs.push({ k: 'route', t: '循迹路线' })
   if (taskTypes.value.includes('point')) taskTabs.push({ k: 'pub', t: '发布点任务' })
   if (cap.task) {
     taskTabs.push({ k: 'multi', t: '多任务组' })
@@ -83,8 +85,8 @@ const PAGES = computed<Record<string, { t: string; d: string; tabs: { k: string;
 
   const logTabs: { k: string; t: string }[] = []
   if (cap.inspect || cap.task) logTabs.push({ k: 'rec', t: '巡检记录' })
-  if (cap.alarm || hasCap('alarm')) logTabs.push({ k: 'alarm', t: '警情记录' })
-  logTabs.push({ k: 'op', t: '操作日志' })
+  if (hasCap('alarm')) logTabs.push({ k: 'alarm', t: '警情记录' })
+  if (session.hasPage('logs')) logTabs.push({ k: 'op', t: '操作日志' })
   logTabs.push({ k: 'cmd', t: '指令记录' })
   if (hasCap('log')) logTabs.push({ k: 'dlog', t: '设备日志' })
 
@@ -142,11 +144,11 @@ const stateOfDev = (d?: BizDeviceSummary | null) => {
   if (d.status === 'fault') return { t: '故障', c: '#FF7A7A' }
   if (d.status !== 'online') return { t: '离线', c: '#8EA6BE' }
   if (d.run || ['pending', 'running', 'paused'].includes(String(d.run_status ?? ''))) return { t: '任务中', c: '#26C6DA' }
-  if (busyOf(d.code)) return { t: '执行中', c: '#26C6DA' }
+  if (busyOf(String(d.id))) return { t: '执行中', c: '#26C6DA' }
   return { t: '在线', c: '#45E3A8' }
 }
 
-const estopCtl = computed(() => desc.value.controls.find((c) => c.key === 'estop' || c.group === 'safety'))
+const estopCtl = computed(() => desc.value.controls.find((c) => c.key === 'estop'))
 const tagOf = (d: BizDeviceSummary) => d.category_name || CAT_LABEL[d.category ?? ''] || '设备'
 
 /** 设备切换：按设备类别分组 */
@@ -162,16 +164,9 @@ const robotOpts = computed(() => {
 
 const estop = async () => {
   const c = estopCtl.value
-  if (!curDevice.value) return
-  if (c) {
-    try {
-      await execute(curId.value, c, undefined, { silent: true })
-    } catch { /* ignore */ }
-  }
-  if (currentRun.value) {
-    await controlCurrentRun('stop')
-  }
-  message.error(`${curDevice.value.name} 已触发软件急停`)
+  if (!c || !home.value || contextError.value) return
+  try { await execute(curId.value, c) }
+  catch (e) { message.error((e as Error).message) }
 }
 </script>
 
@@ -205,15 +200,19 @@ const estop = async () => {
           </template>
         </a-select>
       </div>
-      <a-button v-if="estopCtl && curDevice" type="primary" danger size="small" class="bv-stop" :disabled="!isOnline" @click="estop">急停</a-button>
+      <a-button v-if="estopCtl && home && !contextError && !switching" type="primary" danger size="small" class="bv-stop" :disabled="!ctrlState(curId, estopCtl).enabled" @click="estop">急停</a-button>
     </template>
 
-    <div v-if="bizReady && !devices.length" class="pp-panel bv-empty">
+    <a-result v-if="contextError" status="warning" :title="contextError">
+      <template #extra><a-button @click="selectRobot(curNumId)">重新加载设备</a-button></template>
+    </a-result>
+    <div v-else-if="bizReady && !devices.length"  class="pp-panel bv-empty">
       <a-empty description="暂无支持地图、导航或任务能力的业务设备，请先在「设备管理」中接入并配置设备" />
     </div>
     <div v-else>
       <a-spin :spinning="switching || bizLoading" tip="设备数据加载中...">
-        <template v-if="tab === 'home' && curDevice"><BizHome :key="curNumId" @go="go" /></template>
+        <a-skeleton v-if="!home || switching || bizLoading" active />
+        <template v-else-if="tab === 'home' && curDevice"><BizHome :key="curNumId" @go="go" /></template>
         <template v-else-if="page && curDevice">
           <a-tabs v-model:activeKey="cur" class="bv-tabs">
             <a-tab-pane v-for="x in page.tabs" :key="x.k" :tab="x.t" />
@@ -229,7 +228,7 @@ const estop = async () => {
         </template>
       </a-spin>
     </div>
-    <TaskLaunch @go="go" />
+    <TaskLaunch :key="curNumId" @go="go" />
     <!-- 模块内唯一地图实例：挂到当前激活的 MapSlot -->
     <div class="bv-park"><Teleport :to="activeSlot?.el ?? 'body'" :disabled="!activeSlot"><BizMap v-bind="activeSlot?.attrs ?? {}" /></Teleport></div>
   </ModuleShell>

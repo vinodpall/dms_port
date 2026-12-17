@@ -6,7 +6,7 @@
  */
 import { reactive } from 'vue'
 import { message } from 'ant-design-vue'
-import { descriptorOf, pluginOf } from './catalog'
+
 import {
   devicesApi,
   type CommandLogOut,
@@ -15,6 +15,7 @@ import {
   type PluginOut,
 } from '@/api/devices'
 import { wsClient } from '@/api/ws'
+import { getToken } from '@/api/client'
 import { useSession } from '@/stores/session'
 import type {
   Capability,
@@ -55,17 +56,24 @@ export const teleopOwner = reactive<Record<string, string | undefined>>({})
 
 const dynamicDescriptors = reactive<Record<string, Descriptor>>({})
 const dynamicPlugins = reactive<Record<string, PluginInfo>>({})
-const deviceNumIds = reactive<Record<string, number>>({})
 const deviceModelMap = reactive<Record<string, string>>({})
 
-interface PendingResolver {
-  id: string
-  c: ControlDef
-  silent: boolean
-  resolve: (r: CommandRecord) => void
-  timer?: number
+const emptyDescriptor = normalizeDescriptor({})
+const modelDescriptors = reactive<Record<string, Descriptor>>({})
+const availability = reactive<Record<string, string>>({})
+const pluginAvailability = reactive<Record<string, boolean>>({})
+
+export function updatePluginStatus(pluginId: string, online: boolean) {
+  pluginAvailability[pluginId] = online
+  const plugin = dynamicPlugins[pluginId]
+  if (plugin) plugin.status = online ? 'running' : 'stopped'
 }
-const pendingCmds = new Map<string, PendingResolver>()
+
+export function updateDeviceStatus(id: string, status: string) {
+  availability[id] = status
+  const st = stateOf(id)
+  if (st) st.online = status === 'online' || status === 'fault'
+}
 
 function normalizeParamDef(raw: any): ParamDef {
   let options: Record<string, string> | undefined
@@ -165,6 +173,7 @@ export function normalizeDescriptor(rawDesc: any, fallbackPluginId = '', fallbac
       ? d.video.map((v: any) => ({
           key: String(v.key ?? 'main'),
           label: String(v.label ?? v.key ?? '视频'),
+          protocol: v.protocol,
           ir: !!(v.ir || String(v.key).includes('ir') || String(v.label).includes('红外')),
         }))
       : undefined,
@@ -206,12 +215,13 @@ export function registerPluginMeta(p: PluginOut | { plugin_id: string; name: str
     mem: 0,
     models,
   }
+  updatePluginStatus(p.plugin_id, online)
   dynamicPlugins[p.plugin_id] = info
   return info
 }
 
 export function registerDescriptor(
-  keys: (string | number | undefined | null)[],
+  deviceId: string,
   rawDesc: any,
   plugin?: { plugin_id: string; name: string; version: string; sdk?: string | null; online?: boolean } | null,
   fallbackModel?: { code?: string; name?: string; category?: string },
@@ -220,52 +230,38 @@ export function registerDescriptor(
   if (plugin?.plugin_id) {
     registerPluginMeta(plugin, norm.model.code ? [norm.model.code] : [])
   }
-  for (const k of keys) {
-    if (k !== undefined && k !== null && String(k) !== '') {
-      dynamicDescriptors[String(k)] = norm
-    }
-  }
-  if (norm.model.code) {
-    dynamicDescriptors[norm.model.code] = norm
-  }
+  dynamicDescriptors[deviceId] = norm
   return norm
 }
 
-export function runtimeDescriptorOf(key?: string | number | null): Descriptor {
-  if (key !== undefined && key !== null) {
-    const k = String(key)
-    if (dynamicDescriptors[k]) return dynamicDescriptors[k]
-    const mk = deviceModelMap[k]
-    if (mk && dynamicDescriptors[mk]) return dynamicDescriptors[mk]
+export function registerModelDescriptor(id: number, desc: Descriptor) {
+  modelDescriptors[id] = desc
+}
+
+export const modelDescriptorOf = (id?: string) => id ? modelDescriptors[id] ?? emptyDescriptor : emptyDescriptor
+export const runtimeDescriptorOf = (id?: string | null) => id ? dynamicDescriptors[id] ?? emptyDescriptor : emptyDescriptor
+export const runtimePluginOf = (id?: string | null) => id ? dynamicPlugins[id] : undefined
+
+export function registerDeviceModel(id: string, modelId: number) {
+  const key = String(modelId)
+  if (deviceModelMap[id] !== key) {
+    delete dynamicDescriptors[id]
+    delete entries[id]
+    delete teleopOwner[id]
+    deviceModelMap[id] = key
   }
-  return descriptorOf(key ? String(key) : undefined)
-}
-
-export function runtimePluginOf(pluginId?: string | null): PluginInfo | undefined {
-  if (!pluginId) return undefined
-  return dynamicPlugins[pluginId] ?? pluginOf(pluginId)
-}
-
-export function registerDeviceNumId(id: string | number, numId: number, modelKey?: string) {
-  const sid = String(id)
-  deviceNumIds[sid] = numId
-  if (modelKey) deviceModelMap[sid] = modelKey
 }
 
 export const pluginRunning = (key?: string | null) => {
   const d = runtimeDescriptorOf(key)
-  if (!d.pluginId) return true
-  const p = runtimePluginOf(d.pluginId)
-  return !p || p.status === 'running'
+  return pluginAvailability[d.pluginId] !== false
 }
 
 export function ensure(
   id: string,
   code: string,
-  init: { online: boolean; fault?: boolean; status?: string; values?: Record<string, any>; controlValues?: Record<string, any>; numId?: number } = { online: true },
+  init: { online: boolean; fault?: boolean; status?: string; values?: Record<string, any>; controlValues?: Record<string, any> } = { online: true },
 ): DeviceState {
-  if (init.numId) deviceNumIds[id] = init.numId
-  if (code) deviceModelMap[id] = code
 
   const online = init.online
   const derivedStatus = init.status === 'maintenance'
@@ -290,7 +286,7 @@ export function ensure(
 
   const state: DeviceState = reactive({
     deviceId: id,
-    ts: Date.now(),
+    ts: 0,
     online,
     status: derivedStatus,
     values: { ...(init.values ?? {}) },
@@ -306,6 +302,18 @@ export function ensure(
 }
 
 export function applyRawDeviceState(id: string, status: string | undefined, raw: Record<string, any> | null, teleop?: any): DeviceState {
+  if (teleop !== undefined) {
+    if (!teleop) delete teleopOwner[id]
+    else if (typeof teleop === 'string') teleopOwner[id] = teleop
+    else if (typeof teleop === 'object') teleopOwner[id] = String(teleop.name || teleop.username || teleop.user_id || '他人')
+  }
+  if (status) availability[id] = status
+  const prev = entries[id]?.state
+  if (prev && raw?.ts && prev.ts > raw.ts) {
+    if (status) updateDeviceStatus(id, status)
+    return prev
+  }
+  if (!raw) delete entries[id]
   const isMaint = status === 'maintenance'
   const online = !isMaint && (raw ? raw.online !== false && status !== 'offline' : status === 'online' || status === 'fault')
   const st = ensure(id, entries[id]?.code || '', {
@@ -314,7 +322,7 @@ export function applyRawDeviceState(id: string, status: string | undefined, raw:
     status: isMaint ? 'maintenance' : raw?.status ?? (online ? 'idle' : 'offline'),
   })
   if (raw) {
-    st.ts = raw.ts ?? Date.now()
+    st.ts = raw.ts ?? st.ts
     st.online = online
     if (raw.mode) st.mode = String(raw.mode)
     if (raw.status) st.status = isMaint ? 'maintenance' : String(raw.status)
@@ -322,7 +330,14 @@ export function applyRawDeviceState(id: string, status: string | undefined, raw:
       st.values = { ...st.values, ...raw.values }
     }
     if (raw.controls && typeof raw.controls === 'object') {
-      st.controlValues = { ...(st.controlValues ?? {}), ...raw.controls }
+      for (const [key, value] of Object.entries(raw.controls)) {
+        if (value && typeof value === 'object' && 'enabled' in value) {
+          st.controls[key] = value as ControlState
+        } else {
+          delete st.controls[key]
+          st.controlValues![key] = value
+        }
+      }
     }
     if (Array.isArray(raw.faults)) {
       st.faults = raw.faults.map((f: any) =>
@@ -334,22 +349,16 @@ export function applyRawDeviceState(id: string, status: string | undefined, raw:
     if ('nav' in raw) st.nav = raw.nav ?? null
     if ('task' in raw) st.task = raw.task ?? null
   }
-  if (teleop !== undefined) {
-    if (!teleop) delete teleopOwner[id]
-    else if (typeof teleop === 'string') teleopOwner[id] = teleop
-    else if (typeof teleop === 'object') teleopOwner[id] = String(teleop.name || teleop.username || teleop.user_id || '他人')
-  }
   return st
 }
 
 export function hydrateDeviceState(id: string, resp: DeviceStateResp) {
-  registerDeviceNumId(id, resp.device_id)
   return applyRawDeviceState(id, resp.status, resp.state as Record<string, any> | null, resp.teleop)
 }
 
 export function hydrateDeviceCommands(id: string, rows: CommandLogOut[]) {
   for (let i = commands.length - 1; i >= 0; i--) {
-    if (commands[i].deviceId === id) commands.splice(i, 1)
+    if (commands[i].deviceId === id && !pending.has(commandKey(id, commands[i].requestId))) commands.splice(i, 1)
   }
   const desc = runtimeDescriptorOf(id)
   const mapped: CommandRecord[] = rows.map((r) => {
@@ -368,7 +377,7 @@ export function hydrateDeviceCommands(id: string, rows: CommandLogOut[]) {
       costMs: r.cost_ms ?? undefined,
     }
   })
-  commands.push(...mapped)
+  commands.push(...mapped.filter(r => !pending.has(commandKey(id, r.requestId))))
 }
 
 export function hydrateDeviceLogs(id: string, rows: DeviceLogOut[]) {
@@ -407,6 +416,11 @@ export function fmtField(f: TelemetryField, v: any): { text: string; unit?: stri
   if (f.type === 'enum') return { text: f.options?.[v] ?? String(v), warn: v === 'warn' }
   if (f.type === 'boolean') return { text: v ? '是' : '否', warn: false }
   if (f.type === 'duration') return { text: fmtDuration(Number(v)), warn: false }
+  if (f.type === 'list' && Array.isArray(v)) return { text: v.map(x => typeof x === 'object' ? JSON.stringify(x) : String(x)).join('、') || '—', warn: false }
+  if (typeof v === 'object' && ['gps', 'pose3d'].includes(f.type)) {
+    const parts = f.type === 'gps' ? [v.lng ?? v.lon ?? v.longitude, v.lat ?? v.latitude, v.alt] : [v.x, v.y, v.z]
+    return { text: parts.filter(x => x != null).join(', ') || '—', warn: false }
+  }
   if (f.type === 'pose2d' && typeof v === 'object') {
     return { text: `${Number(v.x ?? 0).toFixed(1)}, ${Number(v.y ?? 0).toFixed(1)}`, unit: `${Math.round(Number(v.yaw ?? 0))}°`, warn: false }
   }
@@ -425,15 +439,16 @@ export const fieldsBy = (d: Descriptor, display: string) => d.telemetry.filter((
 export function ctrlState(id: string, c: ControlDef): ControlState {
   const st = entries[id]?.state
   if (!st) return { enabled: false, reason: '设备未连接' }
-  const code = entries[id].code
-  if (!pluginRunning(code)) return { enabled: false, reason: '插件未运行' }
-  if (!st.online || st.status === 'offline') return { enabled: false, reason: '设备离线' }
-  if (c.group === 'safety') return { enabled: true }
-  if (st.status === 'maintenance') return { enabled: false, reason: '设备维护中，仅可急停' }
-  if (st.status === 'fault') return { enabled: false, reason: '设备故障，仅可急停' }
+  if (!useSession().can(c.permission || 'robots:control')) return { enabled: false, reason: '无操作权限' }
+  if (!pluginRunning(id)) return { enabled: false, reason: '插件未运行' }
+  if (!st.online || availability[id] === 'offline' || availability[id] === 'maintenance') return { enabled: false, reason: '设备离线' }
+  if (c.key === 'estop') return { enabled: true }
+  if (availability[id] === 'maintenance' || st.status === 'maintenance') return { enabled: false, reason: '设备维护中，仅可急停' }
+  if (availability[id] === 'fault' || st.status === 'fault') return { enabled: false, reason: '设备故障，仅可急停' }
   if (st.controls?.[c.key] && !st.controls[c.key].enabled) {
     return { enabled: false, reason: st.controls[c.key].reason || '当前不可用' }
   }
+  if (sending.has(id + ':' + c.key)) return { enabled: false, reason: '正在提交' }
   const b = busy[id]
   if (b && b.control === c.key) return { enabled: false, reason: '执行中' }
   if (b && c.kind === 'button') return { enabled: false, reason: `正在执行「${b.label}」` }
@@ -453,130 +468,121 @@ const paramText = (c: ControlDef, p?: Record<string, any>) =>
         .filter(Boolean)
         .join('，')
 
-function finishPendingCmd(requestId: string, status: CmdStatus, msg?: string, costMs?: number) {
-  const rec = commands.find((x) => x.requestId === requestId)
-  const pending = pendingCmds.get(requestId)
-  if (pending?.timer) window.clearTimeout(pending.timer)
-  pendingCmds.delete(requestId)
-  if (rec) {
-    rec.status = status
-    if (msg) rec.message = msg
-    if (costMs != null) rec.costMs = costMs
-    if (busy[rec.deviceId] === rec) delete busy[rec.deviceId]
-    if (pending && !pending.silent) {
-      if (status === 'succeeded') message.success(`${pending.c.label} · 执行成功`)
-      else if (status === 'failed' || status === 'timeout') message.error(`${pending.c.label} · ${msg || '执行失败'}`)
-    }
-    pending?.resolve(rec)
+// 设备指令和业务操作共用回执通道。超时未查到服务端终态时只能标记待确认。
+const sending = reactive(new Set<string>())
+const commandKey = (id: string, request: string) => id + ':' + request
+const terminal = (status: string) => ['succeeded', 'failed', 'timeout'].includes(status)
+const pending = new Map<string, { rec: CommandRecord; resolve: (rec: CommandRecord) => void; timer?: number }>()
+type Receipt = { request_id: string; status: CmdStatus; message?: string | null; cost_ms?: number | null }
+const early = new Map<string, Receipt>()
+
+function receive(id: string, data: Receipt) {
+  const key = commandKey(id, data.request_id)
+  const wait = pending.get(key)
+  const rec = wait?.rec ?? commands.find(x => x.deviceId === id && x.requestId === data.request_id)
+  if (!rec) {
+    // 快速指令的 WS 消息可能先于 HTTP 响应到达。
+    if (!terminal(early.get(key)?.status ?? '')) early.set(key, data)
+    if (early.size > 100) early.delete(early.keys().next().value!)
+    return
   }
+  if (terminal(rec.status)) return
+  rec.status = data.status
+  rec.message = data.message ?? undefined
+  rec.costMs = data.cost_ms ?? undefined
+  if (!wait || (!terminal(data.status) && data.status !== 'unknown')) return
+  window.clearTimeout(wait.timer)
+  pending.delete(key)
+  if (busy[id] === rec) delete busy[id]
+  wait.resolve(rec)
 }
 
-export async function execute(
-  id: string,
-  c: ControlDef,
-  params?: Record<string, any>,
-  opts: { operator?: string; silent?: boolean } = {},
-): Promise<CommandRecord> {
-  const st = entries[id]?.state
-  const s = ctrlState(id, c)
-  if (!st || !s.enabled) {
-    message.warning(s.reason ?? '当前不可执行')
-    return Promise.reject(new Error(s.reason))
-  }
-
-  const numId = deviceNumIds[id] ?? (/^\d+$/.test(id) ? Number(id) : 0)
-  if (!numId) {
-    message.error('缺少设备数字 ID，无法下发指令')
-    return Promise.reject(new Error('missing device numeric id'))
-  }
-
-  const session = useSession()
-  const operator = opts.operator ?? session.info.user ?? '管理员'
-  const accepted = await devicesApi.sendCommand(numId, {
-    control: c.key,
-    params: params ?? {},
-  })
-
-  const rec: CommandRecord = reactive({
-    requestId: accepted.request_id,
-    deviceId: id,
-    control: c.key,
-    label: c.label,
-    params,
-    paramText: paramText(c, params),
-    status: 'accepted',
-    operator,
-    at: stamp(),
-  })
+export function trackCommand(rec: CommandRecord, timeout: number, block = true): Promise<CommandRecord> {
+  const id = rec.deviceId
+  const key = commandKey(id, rec.requestId)
+  const token = getToken()
+  const deadline = Date.now() + timeout
   commands.unshift(rec)
   if (commands.length > 500) commands.pop()
-
-  const instant = c.group === 'safety' || c.kind === 'slider' || c.kind === 'select' || c.kind === 'toggle'
-  if (c.key === 'estop') {
-    delete busy[id]
-  } else if (!instant) {
-    busy[id] = rec
-  }
-
-  if (params && 'value' in params) {
-    const key = c.stateKey ?? c.key
-    st.controlValues = { ...(st.controlValues ?? {}), [key]: params.value }
-  }
-
-  addLog(id, c.danger ? 'warn' : 'info', '指令', `${operator} 下发「${c.label}${rec.paramText ? `（${rec.paramText}）` : ''}」`)
-
-  return new Promise<CommandRecord>((resolve) => {
-    const pollDelay = Math.min(accepted.timeout_ms || 3000, 3500)
-    const timer = window.setTimeout(async () => {
-      if (!pendingCmds.has(rec.requestId)) return
+  if (block) busy[id] = rec
+  return new Promise(resolve => {
+    const wait = { rec, resolve, timer: undefined as number | undefined }
+    pending.set(key, wait)
+    const queued = early.get(key)
+    if (queued) {
+      early.delete(key)
+      receive(id, queued)
+    }
+    const poll = async () => {
+      if (!pending.has(key)) return
+      if (!token || token !== getToken()) {
+        receive(id, { request_id: rec.requestId, status: 'unknown', message: '登录已失效，停止查询指令回执' })
+        return
+      }
       try {
-        const res = await devicesApi.listCommands(numId, { size: 10 })
-        const found = res.items?.find((x) => x.request_id === rec.requestId)
-        if (found && (found.status === 'succeeded' || found.status === 'failed' || found.status === 'timeout')) {
-          finishPendingCmd(rec.requestId, found.status as CmdStatus, found.message ?? undefined, found.cost_ms ?? undefined)
-          return
-        }
-      } catch { /* ignore */ }
-      // Fallback resolve so callers are never stuck if receipt arrived out-of-band
-      finishPendingCmd(rec.requestId, 'succeeded', '指令已下发')
-    }, pollDelay)
-
-    pendingCmds.set(rec.requestId, {
-      id,
-      c,
-      silent: !!opts.silent,
-      resolve,
-      timer,
-    })
+        const page = await devicesApi.listCommands(Number(id), { size: 100 })
+        const row = page.items.find(x => x.request_id === rec.requestId)
+        if (row && terminal(row.status)) receive(id, { ...row, status: row.status as CmdStatus })
+      } catch { /* 等待推送或下次补查 */ }
+      if (!pending.has(key)) return
+      if (Date.now() >= deadline) {
+        receive(id, { request_id: rec.requestId, status: 'unknown', message: '未收到最终回执，请核对执行记录' })
+      } else wait.timer = window.setTimeout(poll, Math.min(10000, deadline - Date.now()))
+    }
+    if (pending.has(key)) wait.timer = window.setTimeout(poll, Math.min(timeout, 3500))
   })
 }
 
-export function watchDeviceWs(id: string, numId: number, modelKey = ''): () => void {
-  registerDeviceNumId(id, numId, modelKey)
+export async function execute(id: string, c: ControlDef, params?: Record<string, any>): Promise<CommandRecord> {
+  const allowed = ctrlState(id, c)
+  if (!allowed.enabled) throw new Error(allowed.reason)
+  if (!runtimeDescriptorOf(id).controls.includes(c) || c.kind === 'joystick') throw new Error('控件已变化，请刷新后重试')
+  const key = id + ':' + c.key
+  const operator = useSession().info.user
+  sending.add(key)
+  try {
+    const accepted = await devicesApi.sendCommand(Number(id), { control: c.key, params: params ?? {} })
+    if (!accepted.accepted || !accepted.request_id) throw new Error('指令未受理')
+    const rec = reactive<CommandRecord>({
+      requestId: accepted.request_id, deviceId: id, control: c.key, label: c.label,
+      params, paramText: paramText(c, params), status: 'accepted', operator, at: stamp(),
+    })
+    const result = await trackCommand(rec, accepted.timeout_ms || 30000, c.key !== 'estop')
+    if (operator !== useSession().info.user || !getToken()) return result
+    if (result.status === 'succeeded') message.success(c.label + ' · 设备已确认')
+    else if (result.status === 'unknown') message.warning(c.label + ' · ' + result.message)
+    else message.error(c.label + ' · ' + (result.message || '执行失败'))
+    return result
+  } finally {
+    sending.delete(key)
+  }
+}
+
+const watchers = new Map<string, { count: number; stop: () => void }>()
+export function watchDeviceWs(numId: number): () => void {
+  const id = String(numId)
   const channels = [`device.${numId}.state`, `device.${numId}.cmd`, `device.${numId}.log`]
-  return wsClient.subscribe(channels, (msg) => {
-    const data = msg.data as Record<string, any> | undefined
-    if (!data) return
-    if (msg.type === 'device.state') {
-      applyRawDeviceState(id, entries[id]?.state?.status, data)
-    } else if (msg.type === 'device.cmd') {
-      const reqId = String(data.request_id ?? '')
-      const status = String(data.status ?? '') as CmdStatus
-      const rec = commands.find((x) => x.requestId === reqId)
-      if (rec) {
-        rec.status = status
-        if (data.message) rec.message = String(data.message)
+  if (!watchers.has(id)) {
+    const stop = wsClient.subscribe(channels, (msg) => {
+      const data = msg.data as Record<string, any> | undefined
+      if (!data) return
+      if (msg.type === 'device.state') {
+        applyRawDeviceState(id, availability[id], { ts: msg.ts, ...data })
+      } else if (msg.type === 'device.cmd' && data.request_id) {
+        receive(id, data as Receipt)
+      } else if (msg.type === 'device.log' || msg.type === 'device.event') {
+        addLog(id, data.level === 'error' || data.level === 'warn' ? data.level : 'info',
+          String(data.kind ?? '设备'), String(data.message ?? ''))
       }
-      if (status === 'succeeded' || status === 'failed' || status === 'timeout') {
-        finishPendingCmd(reqId, status, data.message ? String(data.message) : undefined, data.cost_ms != null ? Number(data.cost_ms) : undefined)
-      }
-    } else if (msg.type === 'device.log') {
-      addLog(
-        id,
-        (data.level === 'error' || data.level === 'warn' ? data.level : 'info') as DeviceLog['level'],
-        String(data.kind ?? '设备'),
-        String(data.message ?? ''),
-      )
+    })
+    watchers.set(id, { count: 0, stop })
+  }
+  const watcher = watchers.get(id)!
+  watcher.count++
+  return () => {
+    if (--watcher.count === 0) {
+      watcher.stop()
+      watchers.delete(id)
     }
-  })
+  }
 }

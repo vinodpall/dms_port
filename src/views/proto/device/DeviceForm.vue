@@ -4,7 +4,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import type { Device } from '@/models/device'
 import { devicesApi } from '@/api/devices'
-import { runtimeDescriptorOf, runtimePluginOf } from '@/plugins/runtime'
+import { modelDescriptorOf, runtimePluginOf } from '@/plugins/runtime'
 import {
   createDeviceItem, fleet, handleErr, loadModelDescriptor,
   sceneAreaOptions, updateDeviceItem,
@@ -31,9 +31,13 @@ const formRef = ref()
 const submitting = ref(false)
 const editing = computed(() => !!props.device)
 const editVersion = ref<number | undefined>(undefined)
+const loadingDetail = ref(false)
+const loadingModel = ref(false)
+const detailError = ref('')
+const modelError = ref('')
 const existingConn = ref<Record<string, any>>({})
 
-const desc = computed(() => runtimeDescriptorOf(f.modelId))
+const desc = computed(() => modelDescriptorOf(f.modelId))
 const plugin = computed(() => runtimePluginOf(desc.value.pluginId))
 const connFields = computed(() => (f.modelId ? desc.value.connection : []))
 const conn = reactive<Record<string, string | number | undefined>>({})
@@ -48,8 +52,12 @@ function applyConnDefaults() {
 
 watch(
   () => props.open,
-  async (v) => {
+  async (v, _, cleanup) => {
+    let active = true
+    cleanup(() => { active = false })
     if (!v) return
+    detailError.value = ''
+    loadingDetail.value = true
     const d = props.device
     existingConn.value = {}
     editVersion.value = d?.version
@@ -76,25 +84,36 @@ watch(
     if (d?.numId) {
       try {
         const detail = await devicesApi.get(d.numId)
+        if (!active) return
         editVersion.value = detail.version
         existingConn.value = detail.connection ?? {}
         f.sceneId = detail.scene_id ?? undefined
         f.area = detail.area ?? ''
-      } catch { /* ignore */ }
+      } catch (e) {
+        if (active) detailError.value = (e as Error).message
+      }
     }
-    if (f.modelId) {
-      await loadModelDescriptor(Number(f.modelId)).catch(() => {})
-    }
-    applyConnDefaults()
+    if (active) loadingDetail.value = false
   },
 )
 
 watch(
-  () => f.modelId,
-  async (id) => {
-    if (!props.open || !id) return
-    await loadModelDescriptor(Number(id)).catch(() => {})
-    applyConnDefaults()
+  [() => props.open, () => f.modelId, loadingDetail],
+  async ([open, id, busy], _, cleanup) => {
+    let active = true
+    cleanup(() => { active = false })
+    loadingModel.value = false
+    modelError.value = ''
+    if (!open || !id || busy) return
+    loadingModel.value = true
+    try {
+      await loadModelDescriptor(Number(id))
+      if (active) applyConnDefaults()
+    } catch (e) {
+      if (active) modelError.value = (e as Error).message
+    } finally {
+      if (active) loadingModel.value = false
+    }
   },
 )
 
@@ -112,9 +131,10 @@ const rules = {
 }
 
 async function submit() {
+  if (loadingDetail.value || loadingModel.value || detailError.value || modelError.value) return
   await formRef.value.validate()
   const miss = connFields.value.find(
-    (c) => c.required && !editing.value && (conn[c.key] == null || conn[c.key] === ''),
+    (c) => c.required && (conn[c.key] == null || conn[c.key] === ''),
   )
   if (miss) {
     message.warning(`请填写接入参数「${miss.label}」`)
@@ -124,7 +144,7 @@ async function submit() {
   const connPayload: Record<string, unknown> = {}
   for (const c of connFields.value) {
     const val = conn[c.key]
-    if (c.type === 'password' && editing.value && (val === '******' || val === '' || val == null)) {
+    if (c.type === 'password' && editing.value && (val === '' || val == null)) {
       continue
     }
     if (val != null && val !== '') connPayload[c.key] = val
@@ -207,9 +227,11 @@ async function submit() {
           <span class="muted">{{ plugin ? `${plugin.name} · ${plugin.transport}` : '该型号无接入插件，仅登记档案' }}</span>
           <a-tag v-if="plugin && plugin.status !== 'running'" color="warning" :bordered="false">插件离线</a-tag>
         </div>
-        <a-row v-if="connFields.length" :gutter="12">
+        <a-alert v-if="detailError || modelError" type="error" :message="detailError || modelError" />
+        <a-spin v-else-if="loadingDetail || loadingModel" />
+        <a-row v-else-if="connFields.length"  :gutter="12">
           <a-col v-for="c in connFields" :key="c.key" :span="12">
-            <a-form-item :label="c.label" :required="c.required && !editing">
+            <a-form-item :label="c.label" :required="c.required">
               <a-select v-if="c.type === 'enum'" v-model:value="conn[c.key]" :options="Object.entries(c.options ?? {}).map(([value, label]) => ({ value, label }))" />
               <a-input-number v-else-if="c.type === 'number'" v-model:value="conn[c.key] as number" style="width: 100%" :placeholder="c.placeholder" />
               <a-input-password v-else-if="c.type === 'password'" v-model:value="conn[c.key] as string" :placeholder="editing ? '保持原密码请勿改动' : (c.placeholder ?? '请输入')" />

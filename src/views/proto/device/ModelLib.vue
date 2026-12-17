@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSession } from '@/stores/session'
 /** 型号管理：对接 /device-models，支持编码、规格参数、标签及平台覆盖配置 (override) */
 import { computed, reactive, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
@@ -9,9 +10,10 @@ import ModelDetail from './ModelDetail.vue'
 import { useFitRows } from '@/components/proto/fitRows'
 import { deviceModelsApi, type ModelOverride } from '@/api/devices'
 import { TYPES, TYPE_META, type DeviceModel, type DeviceType } from '@/models/device'
-import { runtimeDescriptorOf } from '@/plugins/runtime'
+import { modelDescriptorOf } from '@/plugins/runtime'
 import { countOf, createModelItem, fleet, handleErr, removeModel, updateModelItem } from './store'
 
+const session = useSession()
 const TYPE_OPTS = computed(() => TYPES.map((t) => ({ value: t, label: TYPE_META[t].label })))
 const typesOpen = ref(false)
 const type = ref<DeviceType>()
@@ -111,7 +113,7 @@ async function edit(m?: DeviceModel) {
       editVersion.value = fresh.version
       f.hiddenControls = [...(fresh.override?.hidden_controls ?? [])]
       f.hiddenTelemetry = [...(fresh.override?.hidden_telemetry ?? [])]
-      const d = rawDesc ?? runtimeDescriptorOf(m.code || m.id)
+      const d = rawDesc ?? modelDescriptorOf(m.id)
       const ctrls = Array.isArray((d as any).controls) ? (d as any).controls : []
       const tele = Array.isArray((d as any).telemetry) ? (d as any).telemetry : []
       rawControls.value = ctrls.map((c: any) => ({ value: String(c.key), label: `${c.label || c.key} (${c.key})` }))
@@ -204,7 +206,7 @@ const del = (m: DeviceModel) =>
 <template>
   <div class="pp-head">
     <div><h2>型号管理</h2><p>维护设备型号编码、规格参数与插件能力覆盖配置</p></div>
-    <div class="r" style="margin-left:auto; display:flex; gap:8px"><a-button @click="typesOpen = true"><AppstoreOutlined />设备类型</a-button><a-button type="primary" @click="edit()"><PlusOutlined />新增型号</a-button></div>
+    <div v-if="session.can('robots:model')" class="r" style="margin-left:auto; display:flex; gap:8px"><a-button @click="typesOpen = true"><AppstoreOutlined />设备类型</a-button><a-button type="primary" @click="edit()"><PlusOutlined />新增型号</a-button></div>
   </div>
 
   <section ref="host" class="pp-panel">
@@ -221,7 +223,7 @@ const del = (m: DeviceModel) =>
         <template v-else-if="column.key === 'cams'"><div class="pp-cell"><span>{{ record.cameras.length }} 路 <a-tag v-if="record.pluginId" color="cyan" style="margin-left:4px">{{ record.pluginId }}</a-tag></span><small>{{ record.cameras.join(' / ') || record.source || '—' }}</small></div></template>
         <template v-else-if="column.key === 'n'"><div class="pp-cell"><span>{{ countOf(record.id) }} 台</span><small>在线 {{ onlineOf(record.id) }}</small></div></template>
         <template v-else-if="column.key === 'op'">
-          <div class="pp-op" @click.stop>
+          <div v-if="session.can('robots:model')" class="pp-op" @click.stop>
             <a-button type="link" size="small" @click="edit(record as DeviceModel)">编辑</a-button>
             <a-dropdown :trigger="['click']"><a-button type="text" size="small"><MoreOutlined /></a-button>
               <template #overlay><a-menu><a-menu-item key="del" danger :disabled="!!countOf(record.id)" @click="del(record as DeviceModel)">{{ countOf(record.id) ? '删除（该型号下还有设备）' : '删除' }}</a-menu-item></a-menu></template>

@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { descriptorOf } from '@/plugins/catalog'
+import { useSession } from '@/stores/session'
 import type { ModelOverride } from '@/api/devices'
 
 /**
@@ -108,13 +108,5 @@ export const STATUSES = Object.keys(STATUS_META) as DeviceStatus[]
 /** 在线 = 在线或故障（故障设备仍能上报状态） */
 export const isOnline = (d: Device) => d.status === 'online' || d.status === 'fault'
 /** 是否具备遥操作能力 */
-export const hasTeleop = (d: Device) => {
-  if (d.capabilities?.length) {
-    return d.capabilities.includes('teleop') || d.capabilities.includes('posture') || d.capabilities.includes('action') || d.capabilities.includes('skill')
-  }
-  const x = descriptorOf(d.modelCode || d.modelId)
-  return x.capabilities.includes('teleop') || x.controls.some((c) => c.group !== 'navigation' && c.group !== 'task')
-}
-/** 可遥操作：具备能力且设备在线、无故障非维护 */
-export const canTeleop = (d: Device) => hasTeleop(d) && d.status === 'online'
-
+export const hasTeleop = (d: Device) => d.capabilities?.includes('teleop') && useSession().can('robots:control')
+export const canTeleop = (d: Device) => hasTeleop(d) && d.status === 'online' && d.pluginOnline !== false

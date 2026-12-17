@@ -6,7 +6,7 @@ import { InfoCircleOutlined } from '@ant-design/icons-vue'
 import { bizApi, type BizChainStepIn, type BizScheduleOut, type BizTaskChainOut } from '@/api/biz'
 import {
   curNumId,
-  currentRun,
+  currentRun, canTask, canOperate,
   fmtShortTime,
   groupById,
   isOnline,
@@ -330,10 +330,10 @@ const delSc = (row: BizScheduleOut) => {
         :options="taskChains.map((m) => ({ value: m.id, label: m.name }))"
       />
       <span class="bz-panel-tools">
-        <a-button size="small" :disabled="!taskGroups.length" @click="openMg">新建多任务组</a-button>
-        <a-button size="small" :disabled="!multi || !taskGroups.length" @click="openStep()">添加步骤</a-button>
-        <a-button size="small" danger :disabled="!multi" @click="delMg">删除</a-button>
-        <a-button size="small" type="primary" :disabled="!multi || !!run || !isOnline" @click="startMulti">启动任务</a-button>
+        <a-button size="small" :disabled="!taskGroups.length" v-if="canOperate" @click="openMg">新建多任务组</a-button>
+        <a-button size="small" :disabled="!multi || !taskGroups.length" v-if="canOperate" @click="openStep()">添加步骤</a-button>
+        <a-button size="small" danger :disabled="!multi" v-if="canOperate" @click="delMg">删除</a-button>
+        <a-button size="small" type="primary" :disabled="!multi || !!run || !canTask" @click="startMulti">启动任务</a-button>
       </span>
     </div>
     <div style="padding:12px 16px 0">
@@ -361,7 +361,7 @@ const delSc = (row: BizScheduleOut) => {
         </template>
         <template v-else-if="column.key === 'params'"><span class="muted">{{ formatStepParams(record.params) }}</span></template>
         <template v-else-if="column.key === 'op'">
-          <span class="bz-ops">
+          <span v-if="canOperate" class="bz-ops">
             <a @click="openStep(index)">编辑</a>
             <a :class="{ dis: index === 0 }" @click="index > 0 && move(index, -1)">上移</a>
             <a :class="{ dis: index === (multi?.steps.length ?? 0) - 1 }" @click="index < multi!.steps.length - 1 && move(index, 1)">下移</a>
@@ -379,7 +379,7 @@ const delSc = (row: BizScheduleOut) => {
       <h3>定时任务</h3>
       <span class="muted" style="font-size:12px;margin-left:6px">{{ schedules.length }} 个 · 到点自动下发</span>
       <span class="bz-panel-tools">
-        <a-button size="small" type="primary" :disabled="!taskGroups.length && !taskChains.length" @click="openSc()">新增定时任务</a-button>
+        <a-button size="small" type="primary" :disabled="!taskGroups.length && !taskChains.length" v-if="canOperate" @click="openSc()">新增定时任务</a-button>
       </span>
     </div>
     <a-table
@@ -408,11 +408,11 @@ const delSc = (row: BizScheduleOut) => {
         </template>
         <template v-else-if="column.key === 'tn'">{{ record.target_name || (record.target_type === 'group' ? groupById(record.target_id)?.name : taskChains.find((c) => c.id === record.target_id)?.name) || `#${record.target_id}` }}</template>
         <template v-else-if="column.key === 'en'">
-          <a-switch :checked="record.enabled" size="small" @change="(v: any) => toggleSched(record, Boolean(v))" />
+          <a-switch :disabled="!canOperate" :checked="record.enabled" size="small" @change="(v: any) => toggleSched(record, Boolean(v))" />
         </template>
         <template v-else-if="column.key === 'last'"><span class="mono muted">{{ fmtShortTime(record.last_run_at) }}</span></template>
         <template v-else-if="column.key === 'op'">
-          <span class="bz-ops">
+          <span v-if="canOperate" class="bz-ops">
             <a @click="openSc(record)">编辑</a>
             <a class="d" @click="delSc(record)">删除</a>
           </span>

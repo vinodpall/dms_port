@@ -5,6 +5,7 @@ import { message } from 'ant-design-vue'
 import { EnvironmentOutlined } from '@ant-design/icons-vue'
 import MapSlot from './MapSlot.vue'
 import { PROMPTS, SENSORS } from '@/mock/biz'
+import { useSession } from '@/stores/session'
 import { bizApi, type BizAlarmOut } from '@/api/biz'
 import {
   alarmColor as color,
@@ -18,6 +19,7 @@ import {
   refreshHome,
 } from './store'
 
+const session = useSession()
 const tab = ref<'list' | 'rule'>('list')
 const f = reactive({
   scope: 'cur' as 'cur' | 'all',
@@ -40,7 +42,7 @@ async function loadAlarms(p = page.value) {
   page.value = p
   try {
     const res = await bizApi.listAlarms({
-      device_id: f.scope === 'cur' ? (curNumId.value || undefined) : undefined,
+      device_id: curNumId.value,
       status: f.status || undefined,
       type: f.type || undefined,
       origin: f.origin || undefined,
@@ -173,7 +175,7 @@ const fall = reactive({ on: true, roll: 45, pitch: 45, lowBattery: 20 })
   <div class="bz-tbar">
     <a-segmented v-model:value="tab" size="small" :options="[{ value: 'list', label: '告警列表' }, { value: 'rule', label: '识别配置（本地预览）' }]" />
     <span class="sp" />
-    <a-button v-if="tab === 'list'" size="small" type="primary" :disabled="!selectedIds.length" @click="batchForm.note = ''; batchOpen = true">
+    <a-button v-if="tab === 'list' && session.can('biz:alarm')" size="small" type="primary" :disabled="!selectedIds.length" @click="batchForm.note = ''; batchOpen = true">
       批量处置 ({{ selectedIds.length }})
     </a-button>
   </div>
@@ -183,7 +185,6 @@ const fall = reactive({ on: true, roll: 45, pitch: 45, lowBattery: 20 })
       <div class="al-filter">
         <a-radio-group v-model:value="f.scope" size="small" button-style="solid">
           <a-radio-button value="cur">{{ curDevice?.code || '当前设备' }}</a-radio-button>
-          <a-radio-button value="all">全部设备</a-radio-button>
         </a-radio-group>
         <div class="chips">
           <button type="button" :class="{ on: f.status === '' }" @click="f.status = ''">全部<em>{{ stats.total ?? 0 }}</em></button>
@@ -247,7 +248,7 @@ const fall = reactive({ on: true, roll: 45, pitch: 45, lowBattery: 20 })
           </template>
           <template v-else-if="column.key === 'op'">
             <span class="bz-ops">
-              <a @click="openDrawer(record)">{{ record.status === 'pending' ? '处置' : '详情' }}</a>
+              <a @click="openDrawer(record)">{{ record.status === 'pending' && session.can('biz:alarm') ? '处置' : '详情' }}</a>
             </span>
           </template>
         </template>
@@ -325,7 +326,7 @@ const fall = reactive({ on: true, roll: 45, pitch: 45, lowBattery: 20 })
         <MapSlot :mode="cur.gps ? 'sat' : 'grid'" :zones="false" :robot="curRobotPos" />
       </div>
 
-      <template v-if="cur.status === 'pending'">
+      <template v-if="cur.status === 'pending' && session.can('biz:alarm')">
         <h4 style="margin:18px 0 10px">处置告警</h4>
         <a-form layout="vertical">
           <a-form-item label="处置结论">

@@ -224,7 +224,7 @@ export interface DeviceStatePayload {
   mode?: string
   values?: Record<string, unknown>
   controls?: Record<string, unknown>
-  faults?: string[]
+  faults?: { code: string; level: string; message: string }[]
   nav?: Record<string, unknown> | null
   task?: Record<string, unknown> | null
   deviceId?: string

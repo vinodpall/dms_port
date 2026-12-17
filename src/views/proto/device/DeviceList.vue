@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useSession } from '@/stores/session'
 /** 设备列表：后端分页筛选 + 维护恢复 + CSV 批量导入导出 */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import {
   PlusOutlined, SearchOutlined, MoreOutlined, DownOutlined,
@@ -14,10 +15,11 @@ import {
   type Device, type DeviceStatus, type DeviceType,
 } from '@/models/device'
 import {
-  fleet, handleErr, mapDeviceOut, modelOf, removeDevice,
+  fleet, handleErr, mapDeviceRow, watchFleetStatus, modelOf, removeDevice,
   restoreDeviceItem, sceneAreaOptions, setDeviceMaintenance, triggerCsvDownload, refreshDevices, refreshOverview,
 } from './store'
 
+const session = useSession()
 const props = defineProps<{ preset?: { type?: DeviceType; status?: DeviceStatus; model?: string; area?: string; sceneId?: number; n: number } | null }>()
 const emit = defineEmits<{ open: [Device]; teleop: [Device]; edit: [Device]; add: [] }>()
 
@@ -39,7 +41,9 @@ const host = ref<HTMLElement>()
 const { size: fitPageSize } = useFitRows(host, 64)
 const pageSize = computed(() => Math.min(Math.max(fitPageSize.value || 10, 5), 100))
 
+let request = 0
 async function fetchList() {
+  const current = ++request
   loading.value = true
   try {
     const res = await devicesApi.list({
@@ -51,13 +55,14 @@ async function fetchList() {
       page: page.value,
       size: pageSize.value,
     })
-    listRows.value = (res.items ?? []).map(mapDeviceOut)
+    if (request !== current) return
+    listRows.value = (res.items ?? []).map(mapDeviceRow)
     total.value = res.total ?? 0
     stats.value = res.stats ?? {}
   } catch (e) {
-    handleErr(e, '加载设备列表失败')
+    if (request === current) handleErr(e, '加载设备列表失败')
   } finally {
-    loading.value = false
+    if (request === current) loading.value = false
   }
 }
 
@@ -97,8 +102,14 @@ watch(pageSize, () => {
   fetchList()
 })
 
-watch(() => fleet.devices.length, () => {
-  fetchList()
+watch(() => fleet.devices.map(d => [d.id, d.version]), fetchList)
+const stopStatus = watchFleetStatus(() => listRows.value, type => {
+  if (type === 'device.status' && f.status) void fetchList()
+})
+onBeforeUnmount(() => {
+  request++
+  window.clearTimeout(kwTimer)
+  stopStatus()
 })
 
 onMounted(() => {
@@ -274,12 +285,12 @@ async function runImport(dryRun: boolean) {
         <a-dropdown><a-button>批量 <DownOutlined /></a-button>
           <template #overlay>
             <a-menu @click="({ key }: { key: string }) => key === 'i' ? openImport() : doExport()">
-              <a-menu-item key="i"><ImportOutlined /> 批量导入 (CSV)</a-menu-item>
+              <a-menu-item v-if="session.can('robots:operate')" key="i"><ImportOutlined /> 批量导入 (CSV)</a-menu-item>
               <a-menu-item key="e"><ExportOutlined /> 导出列表 (CSV)</a-menu-item>
             </a-menu>
           </template>
         </a-dropdown>
-        <a-button type="primary" @click="emit('add')"><PlusOutlined />新增设备</a-button>
+        <a-button v-if="session.can('robots:operate')" type="primary" @click="emit('add')"><PlusOutlined />新增设备</a-button>
       </div>
     </div>
 
@@ -327,7 +338,7 @@ async function runImport(dryRun: boolean) {
               <a-tooltip v-if="hasTeleop(record as Device)" :title="canTeleop(record) ? '' : '设备离线、故障或维护中，暂不可遥操作'">
                 <a-button type="link" size="small" :disabled="!canTeleop(record)" @click="emit('teleop', record)">遥操作</a-button>
               </a-tooltip>
-              <a-dropdown :trigger="['click']"><a-button type="text" size="small"><MoreOutlined /></a-button>
+              <a-dropdown v-if="session.can('robots:operate')" :trigger="['click']"><a-button type="text" size="small"><MoreOutlined /></a-button>
                 <template #overlay>
                   <a-menu @click="({ key }: { key: string }) => onMenu(key, record)">
                     <a-menu-item key="edit">编辑</a-menu-item>

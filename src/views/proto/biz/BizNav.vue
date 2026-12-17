@@ -44,7 +44,7 @@ import {
   routes,
   runBizOp,
   shortRouteName,
-  startBuildProgress,
+  canOperate, canTask,
   syncRobotData,
   taskGroups,
   uiState,
@@ -122,15 +122,12 @@ async function okMap() {
   if (!form.mapBag) return message.error('请选择数据包')
   const name = form.mapName.trim()
   if (!name) return message.error('请输入地图名称')
-  const ok = await runBizOp(
+  dlg.map = false
+  await runBizOp(
     'map.build',
-    { name, bag: form.mapBag, kind: form.mapKind },
-    `已提交建图任务「${name}」，完成后地图自动入库`,
+    { name, bag: form.mapBag },
+    `地图「${name}」已生成`,
   )
-  if (ok) {
-    startBuildProgress(form.mapKind, name)
-    dlg.map = false
-  }
 }
 
 /* ---------- 地图编辑 ---------- */
@@ -160,7 +157,9 @@ async function loadEditMap(id?: number) {
     return
   }
   try {
+    editMapDetail.value = null
     const d = await bizApi.getMap(id)
+    if (editMapId.value !== id || d.device_id !== curNumId.value) return
     editMapDetail.value = d
     editName.value = d.name
     editZones.value = Array.isArray(d.zones) ? d.zones.map((z) => ({ ...z, pts: z.pts ? [...z.pts] : [] })) : []
@@ -271,7 +270,7 @@ const resetMapEdits = () => {
 }
 async function saveMapEdits() {
   const m = editMapDetail.value
-  if (!m) return
+  if (!m || !canOperate.value) return
   savingMap.value = true
   try {
     const updated = await bizApi.updateMap(m.id, {
@@ -296,7 +295,7 @@ async function saveMapEdits() {
 }
 async function applyMapToRobot() {
   const m = editMapDetail.value
-  if (!m) return
+  if (!m || !bizCaps.value.map_apply || !canOperate.value) return
   applyingMap.value = true
   try {
     const res = await bizApi.applyMap(m.id)
@@ -312,12 +311,11 @@ async function applyMapToRobot() {
 
 /* ---------- 导航定位 ---------- */
 const navMapId = ref<number | undefined>()
-const navModeSel = ref('激光导航')
+
 watch(
   [curNumId, maps, navMapObj, isGpsMap],
   () => {
     navMapId.value = navMapObj.value?.id ?? maps.value[0]?.id
-    if (isGpsMap.value && navModeSel.value === '激光导航') navModeSel.value = '卫星定位'
   },
   { immediate: true },
 )
@@ -343,7 +341,7 @@ const onLocPick = (x: number, y: number) => {
   arrow.value = { x, y, yaw: worldPose.value?.yaw ?? 0 }
 }
 async function okRelo() {
-  if (!arrow.value) return
+  if (!arrow.value || navMapId.value !== navMapObj.value?.id || !canNavSupport('relocate')) return
   const real = toReal(arrow.value.x, arrow.value.y)
   const ok = await runBizOp(
     'nav.relocate',
@@ -357,7 +355,7 @@ async function okRelo() {
   }
 }
 
-async function onStartNav(mode: string) {
+async function onStartNav() {
   if (!isOnline.value) return message.error('设备离线')
   if (hasNav.value) {
     if (currentRun.value) return message.error('任务执行中，请先终止任务')
@@ -369,10 +367,9 @@ async function onStartNav(mode: string) {
     return
   }
   if (!isGpsMap.value && !navMapId.value) return message.error('请先选择地图')
-  navModeSel.value = mode
-  const params: Record<string, unknown> = { mode }
+  const params: Record<string, unknown> = {}
   if (!isGpsMap.value && navMapId.value) params.map_id = navMapId.value
-  await runBizOp('nav.start', params, `已发送开启${mode}指令`)
+  await runBizOp('nav.start', params, '已开启导航')
 }
 
 /* ---------- 文件管理 ---------- */
@@ -505,7 +502,7 @@ const delGroup = (groupId: number, name: string) => {
       <div class="bz-sec">
         <h4>
           <span class="n">1</span>同步与采集地图数据
-          <a-button size="small" class="r" :loading="syncing" :disabled="!isOnline" @click="onSync">
+          <a-button size="small" class="r" :loading="syncing" :disabled="!canTask" @click="onSync">
             <template #icon><SyncOutlined /></template>同步地图和路线
           </a-button>
         </h4>
@@ -518,8 +515,8 @@ const delGroup = (groupId: number, name: string) => {
           <span v-else>未在录包，可先同步机器人已有数据或开始录包（当前 {{ bags.length }} 个数据包）</span>
         </div>
         <div class="bz-btns">
-          <a-button type="primary" :disabled="!!uiState.bagRec || !isOnline" @click="openBag">开始录包</a-button>
-          <a-button :disabled="!uiState.bagRec" danger @click="stopBag">完成录制</a-button>
+          <a-button type="primary" :disabled="!!uiState.bagRec || !canTask" @click="openBag">开始录包</a-button>
+          <a-button :disabled="!uiState.bagRec || !canTask" danger @click="stopBag">完成录制</a-button>
           <a-tooltip title="后端暂未开放独立实时建图接口">
             <a-button disabled>实时建图</a-button>
           </a-tooltip>
@@ -529,8 +526,7 @@ const delGroup = (groupId: number, name: string) => {
       <div class="bz-sec">
         <h4><span class="n">2</span>创建地图（当前 {{ maps.length }} 张）</h4>
         <div class="bz-btns">
-          <a-button type="primary" :disabled="!!uiState.bagRec || !bags.length || !isOnline" @click="openMap('点云地图')">生成点云地图</a-button>
-          <a-button :disabled="!!uiState.bagRec || !bags.length || !isOnline" @click="openMap('融合地图')">新建融合地图</a-button>
+          <a-button type="primary" :disabled="!!uiState.bagRec || !bags.length || !canTask || !!uiState.job" @click="openMap('点云地图')">生成点云地图</a-button>
           <a-tooltip title="后端暂未开放单独生成栅格地图接口，建图时自动生成栅格">
             <a-button disabled>单独生成栅格</a-button>
           </a-tooltip>
@@ -538,9 +534,9 @@ const delGroup = (groupId: number, name: string) => {
       </div>
 
       <div class="bz-sec">
-        <h4><span class="n">3</span>建图进度<span class="r">{{ uiState.job ? uiState.job.kind + ' · ' + uiState.job.name : '无进行中的建图任务' }}</span></h4>
+        <h4><span class="n">3</span>建图进度<span class="r">{{ uiState.job ? uiState.job.name : '无进行中的建图任务' }}</span></h4>
         <div style="display:flex;align-items:center;gap:12px">
-          <a-progress :percent="uiState.job?.progress ?? 0" stroke-color="#26C6DA" style="flex:1;margin:0" />
+          <span v-if="uiState.job"><a-spin size="small" /> {{ uiState.job.message || '等待建图回执…' }}</span>
         </div>
       </div>
 
@@ -576,10 +572,11 @@ const delGroup = (groupId: number, name: string) => {
         <a-input v-if="editMapDetail" v-model:value="editName" size="small" style="width:160px;margin-left:8px" placeholder="地图名称" />
         <a-tag v-if="editMapDetail?.pending_apply" color="orange" style="margin-left:8px">待下发</a-tag>
         <span class="bz-panel-tools">
-          <a-button size="small" :type="zonePanel ? 'primary' : 'default'" :disabled="!editMapDetail" @click="zonePanel = !zonePanel">功能区 ({{ editZones.length }})</a-button>
-          <a-button size="small" :type="editOn ? 'primary' : 'default'" :disabled="!editMapDetail" @click="editOn = !editOn; tool = editOn ? 'pen' : 'pan'">栅格编辑</a-button>
-          <a-button size="small" type="primary" :loading="savingMap" :disabled="!editMapDetail" @click="saveMapEdits">保存地图</a-button>
-          <a-button size="small" :loading="applyingMap" :disabled="!editMapDetail || !isOnline" @click="applyMapToRobot">
+          <a-button size="small" :type="zonePanel ? 'primary' : 'default'" :disabled="!editMapDetail || !canOperate" @click="zonePanel = !zonePanel">功能区 ({{ editZones.length }})</a-button>
+          <a-button size="small" :type="editOn ? 'primary' : 'default'" :disabled="!editMapDetail || !canOperate" @click="editOn = !editOn; tool = editOn ? 'pen' : 'pan'">栅格编辑</a-button>
+          <a-button size="small" type="primary" :loading="savingMap" :disabled="!editMapDetail || !canOperate" @click="saveMapEdits">保存地图</a-button>
+          <small v-if="!bizCaps.map_apply" class="muted">该型号仅支持保存，不支持下发</small>
+          <a-button size="small" :loading="applyingMap"  :disabled="!editMapDetail || !canOperate || !bizCaps.map_apply" @click="applyMapToRobot">
             <template #icon><CloudUploadOutlined /></template>下发至机器人
           </a-button>
         </span>
@@ -587,6 +584,7 @@ const delGroup = (groupId: number, name: string) => {
       <div class="bz-canvas">
         <MapSlot
           v-if="editMapDetail"
+          :map-data="editMapDetail"
           mode="grid"
           :zones="zonePreview"
           :custom-zones="customZonesFrame"
@@ -662,14 +660,8 @@ const delGroup = (groupId: number, name: string) => {
           />
         </div>
         <div class="nv-sw">
-          <button type="button" :class="{ on: hasNav && navModeSel === '激光导航' }" :disabled="!isOnline || (!hasNav && !isGpsMap && !navMapId)" @click="onStartNav('激光导航')">
-            <b>导航</b><small>{{ hasNav && navModeSel === '激光导航' ? '点击关闭' : '激光导航' }}</small>
-          </button>
-          <button type="button" :class="{ on: hasNav && navModeSel === 'INS' }" :disabled="!isOnline" @click="onStartNav('INS')">
-            <b>INS</b><small>{{ hasNav && navModeSel === 'INS' ? '点击关闭' : '组合导航' }}</small>
-          </button>
-          <button type="button" :class="{ on: hasNav && navModeSel === 'MSF 融合定位' }" :disabled="!isOnline" @click="onStartNav('MSF 融合定位')">
-            <b>MSF</b><small>{{ hasNav && navModeSel === 'MSF 融合定位' ? '点击关闭' : '多源融合' }}</small>
+          <button type="button" :class="{ on: hasNav }" :disabled="!canTask || (!hasNav && !isGpsMap && !navMapId)" @click="onStartNav()">
+            <b>{{ hasNav ? '关闭导航' : '开启导航' }}</b>
           </button>
         </div>
         <div v-if="!isGpsMap && !maps.length" class="bz-hint warn" style="margin-top:10px">
@@ -680,13 +672,13 @@ const delGroup = (groupId: number, name: string) => {
       <div class="bz-sec">
         <h4>导航控制</h4>
         <div class="nv-ops">
-          <a-button size="small" :disabled="!hasNav || !isOnline" @click="runBizOp(navPaused ? 'nav.resume' : 'nav.pause', {}, navPaused ? '恢复导航指令已发送' : '暂停导航指令已发送')">
+          <a-button size="small" :disabled="!hasNav || !canTask" @click="runBizOp(navPaused ? 'nav.resume' : 'nav.pause', {}, navPaused ? '恢复导航指令已发送' : '暂停导航指令已发送')">
             {{ navPaused ? '恢复导航' : '暂停导航' }}
           </a-button>
           <a-tooltip :title="canNavSupport('relocate') ? '' : '当前设备不支持重定位'">
-            <a-button size="small" :disabled="!hasNav || !isOnline || !canNavSupport('relocate')" @click="startRelo">重定位</a-button>
+            <a-button size="small" :disabled="!hasNav || !canTask || !canNavSupport('relocate') || !navMapObj?.preview_url || locViewMode !== 'grid' || navMapId !== navMapObj?.id" @click="startRelo">重定位</a-button>
           </a-tooltip>
-          <a-button size="small" :loading="syncing" :disabled="!isOnline" @click="onSync">同步数据</a-button>
+          <a-button size="small" :loading="syncing" :disabled="!canTask" @click="onSync">同步数据</a-button>
           <a-tooltip title="后端暂未开放独立暂停停障接口"><a-button size="small" disabled>暂停停障</a-button></a-tooltip>
           <a-tooltip title="后端暂未开放原点设置接口"><a-button size="small" disabled>原点设置</a-button></a-tooltip>
           <a-tooltip title="后端暂未开放独立GPS开关接口"><a-button size="small" disabled>开启GPS</a-button></a-tooltip>
@@ -718,7 +710,7 @@ const delGroup = (groupId: number, name: string) => {
     <div class="pp-panel bz-fill">
       <div class="pp-panel-h">
         <h3>导航地图</h3>
-        <span class="muted" style="font-size:12px;margin-left:6px">{{ hasNav ? navMapName || navModeSel : maps.find((m) => m.id === navMapId)?.name || '未选择地图' }}</span>
+        <span class="muted" style="font-size:12px;margin-left:6px">{{ hasNav ? navMapName || locText : maps.find((m) => m.id === navMapId)?.name || '未选择地图' }}</span>
         <span class="bz-panel-tools">
           <template v-if="relo">
             <a-button size="small" @click="relo = false; arrow = null">取消</a-button>
@@ -734,6 +726,7 @@ const delGroup = (groupId: number, name: string) => {
       <div class="bz-canvas">
         <MapSlot
           :mode="navMapId || hasNav || isGpsMap ? locViewMode : 'blank'"
+          :map-data="maps.find(m => m.id === navMapId)"
           :zones="locViewMode === 'grid'"
           :robot="hasNav ? framePose : null"
           :robot-label="curDevice?.category_name || '机器人'"
@@ -752,12 +745,12 @@ const delGroup = (groupId: number, name: string) => {
       <div class="nv-ftb">
         <span>地图</span>
         <a-select v-model:value="fMapId" style="width:200px" :placeholder="maps.length ? '请选择地图' : '暂无地图'" :options="maps.map((m) => ({ value: m.id, label: m.name }))" />
-        <a-button danger :disabled="!fMapId || hasNav" @click="delMap">删除地图</a-button>
+        <a-button danger :disabled="!canOperate || !fMapId || hasNav" @click="delMap">删除地图</a-button>
         <span style="margin-left:16px">数据包</span>
         <a-select v-model:value="fBagId" style="width:220px" :placeholder="bags.length ? '请选择数据包' : '暂无数据包'" :options="bags.map((b) => ({ value: b.id, label: `${b.name} (${b.size_text || fmtBytes(b.size_bytes)})` }))" />
-        <a-button danger :disabled="!fBagId" @click="delBag">删除数据包</a-button>
+        <a-button danger :disabled="!canOperate || !fBagId" @click="delBag">删除数据包</a-button>
         <span style="margin-left:auto" />
-        <a-button size="small" :loading="syncing" :disabled="!isOnline" @click="onSync"><SyncOutlined /> 同步</a-button>
+        <a-button size="small" :loading="syncing" :disabled="!canTask" @click="onSync"><SyncOutlined /> 同步</a-button>
       </div>
 
       <div class="nv-board">
@@ -765,14 +758,14 @@ const delGroup = (groupId: number, name: string) => {
           <div class="nv-fch">
             <i />循迹路线：<b>{{ shortRouteName(r) }}</b>
             <span class="muted mono" style="font-size:11.5px;margin-left:6px">{{ (r.length ?? r.length_m ?? 0).toFixed(1) }} m</span>
-            <a class="danger" :class="{ dis: hasNav }" @click="!hasNav && delRoute(r.id, r.name)"><DeleteOutlined /> 删除</a>
+            <a v-if="canOperate" class="danger" :class="{ dis: hasNav }" @click="!hasNav && delRoute(r.id, r.name)"><DeleteOutlined /> 删除</a>
           </div>
           <div class="nv-fcm">{{ groupsOfRoute(r.id).length }} 个任务组 · 创建：{{ fmtTime(r.created_at) }}</div>
           <div v-for="g in groupsOfRoute(r.id)" :key="g.id" class="nv-fi">
             <span class="t g">循迹任务组</span>
             <span class="n" :title="g.name">{{ g.name }}（{{ g.point_count ?? g.points?.length ?? 0 }} 点）</span>
             <span class="tm mono">{{ fmtTime(g.created_at).slice(5, 16) }}</span>
-            <a class="danger" @click="delGroup(g.id, g.name)">删除</a>
+            <a v-if="canOperate" class="danger" @click="delGroup(g.id, g.name)">删除</a>
           </div>
           <div v-if="!groupsOfRoute(r.id).length" class="nv-fi"><span class="muted">暂无关联任务组</span></div>
         </div>
@@ -784,7 +777,7 @@ const delGroup = (groupId: number, name: string) => {
             <span class="t p">发布点</span>
             <span class="n" :title="g.name">{{ g.name }}（{{ g.point_count ?? g.points?.length ?? 0 }} 点）</span>
             <span class="tm mono">{{ fmtTime(g.created_at).slice(5, 16) }}</span>
-            <a class="danger" @click="delGroup(g.id, g.name)">删除</a>
+            <a v-if="canOperate" class="danger" @click="delGroup(g.id, g.name)">删除</a>
           </div>
         </div>
 

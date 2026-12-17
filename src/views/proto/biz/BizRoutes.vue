@@ -7,7 +7,7 @@ import { toReal } from './geo'
 import { bizApi, type BizPointIn, type BizPointOut, type BizRouteOut, type BizTaskGroupOut } from '@/api/biz'
 import {
   actionNames,
-  canNavSupport,
+  canNavSupport, canTask, canOperate,
   controlCurrentRun,
   curNumId,
   currentRun,
@@ -20,7 +20,7 @@ import {
   navState,
   openLaunch,
   paramOptionsList,
-  pointActions,
+  actionsFor,
   pointGroups,
   pointParams,
   pointToFrame,
@@ -38,6 +38,7 @@ const props = defineProps<{ sub: string }>()
 const emit = defineEmits<{ 'update:sub': [string]; go: [tab: string, sub?: string] }>()
 const sub = computed(() => (props.sub === 'pub' ? 'pub' : 'route'))
 
+const pointActions = computed(() => actionsFor(sub.value === 'pub' ? 'point' : 'track'))
 const ts = ref(Date.now())
 const tm = window.setInterval(() => {
   ts.value = Date.now()
@@ -382,7 +383,7 @@ const openPoint = (pt?: BizPointOut) => {
   const wp = worldPose.value
   const gp = navState.value?.gps
   pf.name = pt?.name ?? `点${groupPoints.value.length + 1}`
-  pf.actions = pt?.actions?.length ? [...pt.actions] : pointActions.value.length ? [pointActions.value[0]] : ['photo']
+  pf.actions = pt?.actions?.length ? [...pt.actions] : pointActions.value.length ? [pointActions.value[0]] : []
   pf.x = pt?.pose?.x ?? wp?.x ?? 0
   pf.y = pt?.pose?.y ?? wp?.y ?? 0
   pf.z = pt?.pose?.z ?? 0
@@ -423,7 +424,7 @@ const onMapPickPoint = (fx: number, fy: number) => {
 function buildPointPayload(): BizPointIn {
   const payload: BizPointIn = {
     name: pf.name.trim(),
-    actions: pf.actions.length ? pf.actions : ['photo'],
+    actions: pf.actions.length ? pf.actions : [],
     preset: pf.preset.trim() || null,
     prompt: pf.prompt.trim() || null,
     params: Object.keys(pf.params).length ? { ...pf.params } : null,
@@ -439,6 +440,7 @@ function buildPointPayload(): BizPointIn {
 async function okPoint() {
   if (!groupDetail.value) return
   if (!pf.name.trim()) return message.error('请输入点位名称')
+  if (pf.actions.some(a => !pointActions.value.includes(a))) return message.error('请移除当前任务不支持的动作')
   if (!pf.actions.length) return message.error('请至少选择一个动作')
   try {
     const body = buildPointPayload()
@@ -523,7 +525,7 @@ const actionLabel = (k: string) => actionNames.value[k] || k
           <span class="muted" style="font-size:12px;margin-left:6px">{{ routes.length }} 条</span>
           <span class="bz-panel-tools">
             <a-tooltip :title="canNavSupport('record') ? '' : '当前设备不支持路线录制'">
-              <a-button v-if="!uiState.trackRec" size="small" type="primary" :disabled="!isOnline || !canNavSupport('record')" @click="openRec">录制路线</a-button>
+              <a-button v-if="!uiState.trackRec" size="small" type="primary" :disabled="!canTask || !canNavSupport('record')" @click="openRec">录制路线</a-button>
               <a-button v-else size="small" danger @click="stopTrackRec">完成录制</a-button>
             </a-tooltip>
           </span>
@@ -548,7 +550,7 @@ const actionLabel = (k: string) => actionNames.value[k] || k
       <template v-else>
         <div class="pp-panel-h">
           <h3>发布点任务组</h3>
-          <span class="bz-panel-tools"><a-button size="small" type="primary" @click="openCreateGroup('point')">新增任务组</a-button></span>
+          <span class="bz-panel-tools"><a-button size="small" type="primary" :disabled="!canOperate" @click="openCreateGroup('point')">新增任务组</a-button></span>
         </div>
         <div class="bz-items rt-scroll">
           <button v-for="g in pointGroups" :key="g.id" type="button" class="bz-item" :class="{ on: g.id === selPubGroupId }" @click="selPubGroupId = g.id">
@@ -565,7 +567,7 @@ const actionLabel = (k: string) => actionNames.value[k] || k
       <div class="pp-panel-h">
         <h3>{{ sub === 'pub' ? (groupDetail?.name || '发布点地图') : (selRoute ? shortRouteName(selRoute) : '地图') }}</h3>
         <span class="bz-panel-tools">
-          <template v-if="selRoute && sub === 'route'">
+          <template v-if="canOperate && selRoute && sub === 'route'">
             <a-button size="small" @click="openRouteEdit"><EditOutlined /> 重命名</a-button>
             <a-button size="small" :type="selRoute.smooth ? 'primary' : 'default'" @click="toggleSmooth">{{ selRoute.smooth ? '已平滑' : '轨迹平滑' }}</a-button>
             <a-tooltip title="后端暂未开放路线轨迹段重绘接口"><a-button size="small" disabled>路线编辑</a-button></a-tooltip>
@@ -580,6 +582,7 @@ const actionLabel = (k: string) => actionNames.value[k] || k
       </div>
       <div class="bz-canvas">
         <MapSlot
+          :map-data="maps.find(m => m.id === (sub === 'route' ? selRoute?.map_id : groupDetail?.map_id))"
           :mode="mode"
           :zones="mode === 'grid' && !isGpsMap"
           :route-pts="routePtsFrame"
@@ -613,15 +616,15 @@ const actionLabel = (k: string) => actionNames.value[k] || k
         />
         <span v-else class="muted" style="margin-left:10px;font-size:12.5px;flex:1;overflow:hidden;text-overflow:ellipsis">{{ groupDetail?.name || '未选择' }}</span>
         <span class="bz-panel-tools">
-          <a-tooltip v-if="sub === 'route'" title="新增任务组"><a-button size="small" :disabled="!selRoute" @click="openCreateGroup('track')"><PlusOutlined /></a-button></a-tooltip>
-          <a-tooltip title="编辑任务组"><a-button size="small" :disabled="!groupDetail" @click="openEditGroup"><EditOutlined /></a-button></a-tooltip>
-          <a-tooltip title="删除任务组"><a-button size="small" danger :disabled="!groupDetail || runningThis" @click="delGroup"><DeleteOutlined /></a-button></a-tooltip>
+          <a-tooltip v-if="sub === 'route'" title="新增任务组"><a-button size="small" :disabled="!canOperate || !selRoute" @click="openCreateGroup('track')"><PlusOutlined /></a-button></a-tooltip>
+          <a-tooltip title="编辑任务组"><a-button size="small" :disabled="!canOperate || !groupDetail" @click="openEditGroup"><EditOutlined /></a-button></a-tooltip>
+          <a-tooltip title="删除任务组"><a-button size="small" danger :disabled="!canOperate || !groupDetail || runningThis" @click="delGroup"><DeleteOutlined /></a-button></a-tooltip>
         </span>
       </div>
 
       <div class="rt-acts">
-        <a-button size="small" :disabled="!groupDetail" @click="openPoint()">新增任务点</a-button>
-        <a-button size="small" type="primary" :danger="runningThis" :disabled="!groupDetail || (!runningThis && !isOnline)" @click="toggleRun">
+        <a-button size="small" :disabled="!canOperate || !groupDetail" @click="openPoint()">新增任务点</a-button>
+        <a-button size="small" type="primary" :danger="runningThis" :disabled="!groupDetail || (!runningThis && !canTask)" @click="toggleRun">
           {{ runningThis ? '停止任务' : '启动任务' }}
         </a-button>
       </div>
@@ -640,11 +643,11 @@ const actionLabel = (k: string) => actionNames.value[k] || k
               </small>
             </div>
             <span class="bz-ops" @click.stop>
-              <a v-if="i > 0" title="上移" @click="movePoint(i, -1)"><ArrowUpOutlined /></a>
-              <a v-if="i < groupPoints.length - 1" title="下移" @click="movePoint(i, 1)"><ArrowDownOutlined /></a>
-              <a @click="openPoint(p)">编辑</a>
-              <a v-if="canNavSupport('point')" @click="gotoPoint(p)">到点</a>
-              <a class="d" @click="delPoint(p)">删除</a>
+              <a v-if="canOperate && i > 0" title="上移" @click="movePoint(i, -1)"><ArrowUpOutlined /></a>
+              <a v-if="canOperate && i < groupPoints.length - 1" title="下移" @click="movePoint(i, 1)"><ArrowDownOutlined /></a>
+              <a v-if="canOperate" @click="openPoint(p)">编辑</a>
+              <a v-if="canTask && canNavSupport('point')" @click="gotoPoint(p)">到点</a>
+              <a v-if="canOperate" class="d" @click="delPoint(p)">删除</a>
             </span>
           </li>
           <li v-if="!groupPoints.length" class="empty">
@@ -703,7 +706,7 @@ const actionLabel = (k: string) => actionNames.value[k] || k
               v-model:value="pf.actions"
               mode="multiple"
               placeholder="选择动作"
-              :options="(pointActions.length ? pointActions : Object.keys(actionNames)).map((k) => ({ value: k, label: actionLabel(k) }))"
+              :options="pointActions.map((k) => ({ value: k, label: actionLabel(k) }))"
             />
           </a-form-item>
         </a-col>

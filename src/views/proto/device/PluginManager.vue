@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSession } from '@/stores/session'
 /** 插件管理：展示外部接入插件实时心跳状态、支持型号及描述文件（只读 + 离线可移除） */
 import { computed, onMounted, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
@@ -8,6 +9,7 @@ import { devicePluginsApi, type PluginDetailOut, type PluginOut } from '@/api/de
 import type { Capability } from '@/plugins/types'
 import { fleet, handleErr, refreshPlugins, removePluginItem } from './store'
 
+const session = useSession()
 const kw = ref('')
 const st = ref<'all' | 'online' | 'offline'>('all')
 const loading = ref(false)
@@ -131,7 +133,7 @@ function delPlugin(p: PluginOut) {
         <div class="pm-ops">
           <span class="muted pm-since">注册于 {{ fmtTs(p.registered_at) }}</span>
           <a-button size="small" @click="openMf(p)"><FileTextOutlined />Manifest</a-button>
-          <a-tooltip :title="p.is_online ? '在线插件不可移除' : p.device_count > 0 ? '仍有绑定设备，不可移除' : ''">
+          <a-tooltip v-if="session.can('robots:model')" :title="p.is_online ? '在线插件不可移除' : p.device_count > 0 ? '仍有绑定设备，不可移除' : ''">
             <a-button size="small" danger :disabled="p.is_online || p.device_count > 0" @click="delPlugin(p)"><DeleteOutlined />移除</a-button>
           </a-tooltip>
         </div>

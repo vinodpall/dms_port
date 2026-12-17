@@ -65,6 +65,9 @@ router.beforeEach((to) => {
   const s = useSession()
   if (!s.authed && !to.meta.public) return { name: 'login' }
   if (s.authed && to.name === 'login') return { name: 'portal' }
+  if ((to.name === 'device' && !s.hasPage('robots')) || (to.name === 'biz' && !s.hasPage('biz'))) {
+    return { name: 'portal' }
+  }
   routeLoading.value = true
   return true
 })

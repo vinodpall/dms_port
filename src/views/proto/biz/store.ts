@@ -19,14 +19,15 @@ import {
   type BizTaskChainOut,
   type BizTaskGroupOut,
 } from '@/api/biz'
+import { useSession } from '@/stores/session'
 import { devicesApi } from '@/api/devices'
 import { wsClient } from '@/api/ws'
 import {
-  applyRawDeviceState,
+  applyRawDeviceState, updateDeviceStatus, updatePluginStatus, trackCommand,
   hydrateDeviceCommands,
   hydrateDeviceLogs,
   registerDescriptor,
-  registerDeviceNumId,
+  registerDeviceModel,
   runtimeDescriptorOf,
   stateOf,
   watchDeviceWs,
@@ -131,16 +132,19 @@ export const lastRouteId = ref<number>(0)
 export const uiState = reactive({
   bagRec: null as { name: string; t0: number } | null,
   trackRec: null as { name: string; mapId?: number; mapName: string; t0: number } | null,
-  job: null as { kind: string; name: string; progress: number } | null,
+  job: null as { name: string; message?: string; requestId: string } | null,
 })
 
 /* ---------------- 计算属性（全部按 capabilities 驱动） ---------------- */
 export const curDevice = computed<BizDeviceSummary | null>(
   () => home.value?.device ?? devices.value.find((d) => d.id === curNumId.value) ?? null,
 )
-export const curId = computed(() => curDevice.value?.code || (curNumId.value ? String(curNumId.value) : ''))
+export const curId = computed(() => curNumId.value ? String(curNumId.value) : '')
 export const isOnline = computed(() => curDevice.value?.status === 'online')
-export const canOperate = isOnline
+export const canOperate = computed(() => isOnline.value && useSession().can('biz:operate'))
+export const canTask = computed(() => isOnline.value && !!home.value && !switching.value &&
+  curDevice.value?.plugin_online !== false && useSession().can('biz:task'))
+export const contextError = ref('')
 
 export const bizCaps = computed<BizCapabilities>(
   () =>
@@ -162,7 +166,7 @@ export const isGpsMap = computed(() => bizCaps.value.map_type === 'gps')
 export const navSupports = computed(() => bizCaps.value.nav_supports ?? [])
 export const canNavSupport = (s: string) => navSupports.value.includes(s)
 export const taskTypes = computed(() => bizCaps.value.task_types ?? [])
-export const pointActions = computed(() => bizCaps.value.point_actions ?? [])
+export const actionsFor = (type: string) => bizCaps.value.actions_by_type?.[type] ?? bizCaps.value.point_actions ?? []
 export const pointParams = computed<BizPointParamDef[]>(() => bizCaps.value.point_params ?? [])
 
 export const actionNames = computed<Record<string, string>>(() => ({
@@ -219,9 +223,10 @@ export const runStatuses = computed<BizOptionItem[]>(() =>
 )
 
 export const desc = computed(() => runtimeDescriptorOf(curId.value || curDevice.value?.model_code))
-export const descOfDevice = (d: BizDeviceSummary) => runtimeDescriptorOf(d.code || d.model_code)
+export const descOfDevice = (d: BizDeviceSummary) => runtimeDescriptorOf(String(d.id))
 
 export const hasCap = (cap: string): boolean => {
+  if (cap === 'alarm' || cap === 'log') return !!home.value?.device.capabilities?.includes(cap)
   if (curDevice.value?.capabilities?.includes(cap)) return true
   if (desc.value.capabilities.includes(cap as any)) return true
   const bc = bizCaps.value as unknown as Record<string, unknown>
@@ -234,7 +239,7 @@ export const navState = computed<BizNavState | null>(() => {
 })
 
 export const hasNav = computed(() =>
-  Boolean(navState.value?.mode && navState.value.mode !== 'off' && navState.value.mode !== 'idle'),
+  Boolean(navState.value?.mode && !['off', 'idle', 'none'].includes(navState.value.mode)),
 )
 export const navPaused = computed(() => Boolean(navState.value?.paused))
 
@@ -332,37 +337,45 @@ export function paramOptionsList(p: BizPointParamDef): BizOptionItem[] {
 /* ---------------- WebSocket 与数据加载 ---------------- */
 let unsubDeviceWs: (() => void) | null = null
 let unsubBizWs: (() => void) | null = null
-let jobTimer = 0
+let context = 0
+let homeRequest = 0
 
 export function teardownBizWs() {
+  Modal.destroyAll()
   unsubDeviceWs?.()
   unsubDeviceWs = null
   unsubBizWs?.()
   unsubBizWs = null
-  if (jobTimer) {
-    window.clearInterval(jobTimer)
-    jobTimer = 0
-  }
+  context++
 }
 
 export async function refreshHome(numId = curNumId.value) {
-  if (!numId) return
+  if (!numId || numId !== curNumId.value) return
+  const current = context
+  const request = ++homeRequest
   try {
     const h = await bizApi.getDeviceHome(numId)
-    if (numId !== curNumId.value) return
+    if (current !== context || request !== homeRequest || numId !== curNumId.value) return
+    if (h.device.id !== numId) throw new Error('设备信息不一致')
     home.value = h
     const d = h.device
     const idx = devices.value.findIndex((x) => x.id === d.id)
     if (idx >= 0) devices.value[idx] = { ...devices.value[idx], ...d, run: h.run }
-    registerDeviceNumId(d.code, d.id, d.model_code ?? '')
-    applyRawDeviceState(d.code, d.status, h.state, h.teleop)
+    const id = String(d.id)
+    registerDeviceModel(id, d.model_id)
+    if (d.plugin_id && d.plugin_online != null) updatePluginStatus(d.plugin_id, d.plugin_online)
+    const state = applyRawDeviceState(id, d.status, h.state ?? null, h.teleop)
+    if (!h.state?.ts || h.state.ts >= state.ts) state.nav = h.nav ?? h.state?.nav ?? null
   } catch (e: any) {
-    message.error(e?.message || '获取业务首页数据失败')
+    if (current !== context || request !== homeRequest) return
+    if (!home.value) contextError.value = e?.message || '获取业务首页数据失败'
+    else message.error(e?.message || '获取业务首页数据失败')
   }
 }
 
 export async function refreshAssets(numId = curNumId.value) {
   if (!numId) return
+  const current = context
   const cap = bizCaps.value
   const [bagRes, mapRes, routeRes, groupRes, chainRes, schedRes] = await Promise.allSettled([
     cap.map ? bizApi.listBags(numId) : Promise.resolve([]),
@@ -372,7 +385,7 @@ export async function refreshAssets(numId = curNumId.value) {
     cap.task ? bizApi.listTaskChains(numId) : Promise.resolve([]),
     cap.task ? bizApi.listSchedules(numId) : Promise.resolve([]),
   ])
-  if (numId !== curNumId.value) return
+  if (current !== context || numId !== curNumId.value) return
   if (bagRes.status === 'fulfilled') bags.value = bagRes.value ?? []
   if (mapRes.status === 'fulfilled') maps.value = mapRes.value ?? []
   if (routeRes.status === 'fulfilled') routes.value = routeRes.value ?? []
@@ -386,42 +399,35 @@ async function loadRobotContext(numId: number) {
   uiState.bagRec = null
   uiState.trackRec = null
   uiState.job = null
-  if (!numId) {
-    home.value = null
-    bags.value = []
-    maps.value = []
-    routes.value = []
-    taskGroups.value = []
-    taskChains.value = []
-    schedules.value = []
-    return
-  }
+  const current = context
+  contextError.value = ''
+  launchReq.open = false
+  home.value = null
+  bags.value = []
+  maps.value = []
+  routes.value = []
+  taskGroups.value = []
+  taskChains.value = []
+  schedules.value = []
+  if (!numId) return
 
-  await refreshHome(numId)
-  if (numId !== curNumId.value || !home.value) return
-
-  const d = home.value.device
-  // 同步加载型号描述、指令记录、设备日志及资产列表
-  await Promise.allSettled([
-    devicesApi.descriptor(d.id).then((res) => {
-      registerDescriptor([d.code, d.id, d.model_code], res.descriptor, res.plugin, {
-        code: d.model_code ?? '',
-        name: d.model_name ?? '',
-        category: d.category ?? 'generic',
-      })
-    }),
-    devicesApi.listCommands(d.id, { size: 50 }).then((res) => hydrateDeviceCommands(d.code, res.items ?? [])),
-    devicesApi.listLogs(d.id, { size: 100 }).then((res) => hydrateDeviceLogs(d.code, res.items ?? [])),
-    refreshAssets(numId),
+  const id = String(numId)
+  await Promise.all([
+    refreshHome(numId),
+    devicesApi.descriptor(numId).then(res => {
+      if (current !== context) return
+      if (res.device_id !== numId) throw new Error('设备描述不匹配')
+      registerDeviceModel(id, res.model.id)
+      registerDescriptor(id, res.descriptor, res.plugin, res.model)
+    }).catch((e: Error) => { if (current === context) contextError.value = e.message }),
   ])
-  if (numId !== curNumId.value) return
-
-  // 订阅设备实时状态 / 指令 / 日志
-  unsubDeviceWs = watchDeviceWs(d.code, d.id, d.model_code ?? '')
+  if (current !== context || !home.value || contextError.value) return
+  const d = (home.value as BizHomeOut).device
+  unsubDeviceWs = watchDeviceWs(numId)
 
   // 订阅业务轮次 / 警情 / 设备在线状态
   unsubBizWs = wsClient.subscribe(
-    [`device.${d.id}.task`, `device.${d.id}.cmd`, 'biz.alarms', 'device.status'],
+    [`device.${d.id}.task`, 'biz.alarms', 'device.status', 'device.plugins', 'video.status'],
     (msg) => {
       const data = msg.data as Record<string, any> | undefined
       if (!data) return
@@ -455,42 +461,38 @@ async function loadRobotContext(numId: number) {
             home.value.alarm_pending = (home.value.alarm_pending ?? 0) + 1
           }
         }
-      } else if (msg.type === 'device.cmd') {
-        const st = String(data.status ?? '')
-        const ctl = String(data.control ?? '')
-        if (['succeeded', 'failed', 'timeout'].includes(st)) {
-          if (ctl === 'map.build' && uiState.job) {
-            uiState.job.progress = st === 'succeeded' ? 100 : uiState.job.progress
-            window.setTimeout(() => {
-              uiState.job = null
-            }, 400)
-          }
-          if (ctl.startsWith('map.') || ctl.startsWith('route.') || ctl === 'data.sync' || ctl.startsWith('nav.')) {
-            if (st === 'failed' || st === 'timeout') {
-              message.error(data.message ? String(data.message) : `${ctl} 执行失败`)
-            } else if (ctl === 'data.sync') {
-              message.success('已从机器人同步地图、数据包和路线')
-            }
-            refreshAssets(curNumId.value)
-            refreshHome(curNumId.value)
-          }
-        }
+      } else if (msg.type === 'plugin.status') {
+        updatePluginStatus(data.plugin_id, data.online)
+        for (const dev of devices.value) if (dev.plugin_id === data.plugin_id) dev.plugin_online = data.online
+        if (home.value && home.value.device.plugin_id === data.plugin_id) home.value.device.plugin_online = data.online
+      } else if (msg.type === 'video.status') {
+        if (home.value?.video?.some(v => (v.channel_id ?? v.id) === data.id)) void refreshHome(numId)
       } else if (msg.type === 'device.status') {
         const devId = Number(data.device_id ?? data.id)
         const dev = devices.value.find((x) => x.id === devId)
         if (dev && data.status) dev.status = String(data.status) as any
         if (devId === curNumId.value && home.value && data.status) {
-          home.value.device.status = String(data.status) as any
+          home.value.device.status = String(data.status)
+          updateDeviceStatus(id, data.status)
         }
       }
     },
   )
+  await Promise.allSettled([
+    devicesApi.listCommands(numId, { size: 50 }).then(res => { if (current === context) hydrateDeviceCommands(id, res.items ?? []) }),
+    devicesApi.listLogs(numId, { size: 100 }).then(res => { if (current === context) hydrateDeviceLogs(id, res.items ?? []) }),
+    refreshAssets(numId),
+  ])
 }
 
 export async function initBizStore() {
+  const current = context
   bizLoading.value = true
+  devices.value = []
+  home.value = null
   try {
     const [optRes, devRes] = await Promise.allSettled([bizApi.options(), bizApi.listDevices()])
+    if (current !== context) return
     if (optRes.status === 'fulfilled') options.value = optRes.value
     if (devRes.status === 'fulfilled') devices.value = devRes.value ?? []
 
@@ -510,68 +512,73 @@ export async function initBizStore() {
 }
 
 export async function selectRobot(numId: number) {
-  if (!numId || numId === curNumId.value) return
+  if (!numId || (numId === curNumId.value && !contextError.value)) return
   switching.value = true
   curNumId.value = numId
   try {
     await loadRobotContext(numId)
   } finally {
-    switching.value = false
+    if (numId === curNumId.value) switching.value = false
   }
 }
 
 /* ---------------- 业务操作 ---------------- */
+const pendingOps = new Set<string>()
 export async function runBizOp(
   op: string,
   params: Record<string, unknown> = {},
   successMsg?: string,
 ): Promise<boolean> {
-  if (!curNumId.value) return false
-  if (!isOnline.value) {
-    message.error('设备离线，无法下发业务操作')
+  if (!canTask.value || contextError.value) {
+    message.error('设备或插件离线，或当前账号没有业务执行权限')
     return false
   }
+  const numId = curNumId.value
+  const current = context
+  const key = numId + ':' + op
+  if (pendingOps.has(key)) {
+    message.info('操作已提交，正在等待设备回执')
+    return false
+  }
+  pendingOps.add(key)
   try {
-    await bizApi.op(curNumId.value, op, params)
-    if (successMsg) message.success(successMsg)
+    const ack = await bizApi.op(numId, op, params)
+    if (current !== context) return false
+    if (!ack.request_id) throw new Error('未收到指令编号')
+    const rec = reactive<import('@/plugins/types').CommandRecord>({
+      deviceId: String(numId), requestId: ack.request_id, control: op, label: ack.label || op,
+      status: 'accepted', at: new Date().toLocaleString(), operator: useSession().info.user,
+    })
+    if (op === 'map.build') uiState.job = { name: String(params.name), requestId: rec.requestId, get message() { return rec.message } }
+    const result = await trackCommand(rec, ack.timeout_ms || (op === 'map.build' ? 1800000 : 60000), false)
+    if (current !== context) return false
+    if (uiState.job?.requestId === rec.requestId) uiState.job = null
+    void refreshHome(numId)
+    if (result.status !== 'succeeded') {
+      message.error(result.message || '操作未成功')
+      return false
+    }
+    if (!op.startsWith('nav.')) void refreshAssets(numId)
+    message.success(result.message || ack.label && ack.label + '成功' || successMsg || '操作完成')
     return true
   } catch (e: any) {
-    message.error(e?.message || `操作 ${op} 失败`)
+    if (current === context) message.error(e?.message || '业务操作失败')
     return false
+  } finally {
+    pendingOps.delete(key)
   }
 }
 
 export async function syncRobotData() {
-  const ok = await runBizOp('data.sync', {}, '已发送同步指令，正在从机器人拉取地图与路线…')
-  if (ok) {
-    window.setTimeout(() => {
-      refreshAssets(curNumId.value)
-      refreshHome(curNumId.value)
-    }, 1200)
-  }
-  return ok
-}
-
-export function startBuildProgress(kind: string, name: string) {
-  if (jobTimer) window.clearInterval(jobTimer)
-  uiState.job = { kind, name, progress: 8 }
-  jobTimer = window.setInterval(() => {
-    if (!uiState.job) {
-      window.clearInterval(jobTimer)
-      jobTimer = 0
-      return
-    }
-    if (uiState.job.progress < 92) {
-      uiState.job.progress = Math.min(92, uiState.job.progress + 4)
-    }
-  }, 1500)
+  return runBizOp('data.sync', {}, '同步完成')
 }
 
 export async function controlCurrentRun(action: 'pause' | 'resume' | 'stop') {
   const r = currentRun.value
-  if (!r) return
+  if (!r || !useSession().can('biz:task') || (action !== 'stop' && !canTask.value)) return
   const exec = async () => {
     try {
+      if (currentRun.value?.id !== r.id) return
       await bizApi.controlRun(r.id, action)
       message.success(action === 'pause' ? '已发送暂停指令' : action === 'resume' ? '已发送恢复指令' : '已发送终止任务指令')
       await refreshHome(curNumId.value)
@@ -608,7 +615,7 @@ export function openLaunch(
   kind: LaunchKind,
   opts: { routeId?: number; groupId?: number; chainId?: number } = {},
 ) {
-  if (!isOnline.value) return message.error('机器人离线，无法下发任务')
+  if (!canTask.value || !bizCaps.value.task || (kind !== 'chain' && !taskTypes.value.includes(kind))) return message.error('当前设备或账号无法下发该任务')
   if (currentRun.value) return message.error('当前有其他任务正在运行')
   Object.assign(launchReq, {
     open: true,

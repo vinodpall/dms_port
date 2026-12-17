@@ -63,6 +63,9 @@ export const useSession = defineStore('session', () => {
     document.documentElement.setAttribute('data-skin', 'cyber')
   }, { immediate: true })
 
+  const can = (permission: string) => authed.value && !mustResetPwd.value && actions.value.includes(permission)
+  const hasPage = (page: string) => pages.value.includes(page)
+
   function applyAuth(data: Pick<LoginOut | MeOut, 'user' | 'role' | 'roles' | 'pages' | 'actions'> & { is_all?: boolean; must_reset_pwd?: boolean }) {
     const mustReset = 'must_reset_pwd' in data && data.must_reset_pwd !== undefined
       ? !!data.must_reset_pwd
@@ -136,5 +139,5 @@ export const useSession = defineStore('session', () => {
     clearSession()
   }
 
-  return { role, authed, mustResetPwd, user, roles, pages, actions, login, logout, clearSession, refreshMe, clearMustResetPwd, dark, info }
+  return { can, hasPage, role, authed, mustResetPwd, user, roles, pages, actions, login, logout, clearSession, refreshMe, clearMustResetPwd, dark, info }
 })

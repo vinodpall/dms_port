@@ -12,6 +12,7 @@ import {
   BellOutlined,
 } from '@ant-design/icons-vue'
 import MapSlot from './MapSlot.vue'
+import { channelMessage } from '@/api/video'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
 import LogList from '@/components/plugin/LogList.vue'
@@ -25,7 +26,7 @@ import imgX30 from '@/assets/models/x30.webp'
 import imgGo2 from '@/assets/models/go2.webp'
 import {
   alarmColor,
-  bizCaps,
+  bizCaps, canTask,
   CAT_LABEL,
   controlCurrentRun,
   curDevice,
@@ -100,7 +101,7 @@ const mapMode = ref<'cloud' | 'grid' | 'sat'>('grid')
 watch(
   [curNumId, isGpsMap],
   () => {
-    mapMode.value = isGpsMap.value ? 'sat' : bizCaps.value.map_type === 'pointcloud' ? 'cloud' : 'grid'
+    mapMode.value = isGpsMap.value ? 'sat' : 'grid'
   },
   { immediate: true },
 )
@@ -108,7 +109,7 @@ watch(
 /* 实时警情 */
 const alarms = computed<BizAlarmOut[]>(() => (home.value?.alarms ?? []).slice(0, 6))
 const pic = ref<BizAlarmOut | null>(null)
-const showAlarmPanel = computed(() => Boolean(bizCaps.value.alarm || hasCap('alarm')))
+const showAlarmPanel = computed(() => hasCap('alarm'))
 
 /* 设备图片/图标 */
 const cat = computed(() => curDevice.value?.category || desc.value.model.category || 'generic')
@@ -166,7 +167,7 @@ const ctlN = computed(() => desc.value.controls.filter((c) => c.kind !== 'joysti
 const taskCtl = computed(() => desc.value.controls.filter((c) => c.group === 'navigation' || c.group === 'task'))
 const skillTitle = computed(() => (desc.value.controls.some((c) => c.group === 'skill') ? '技能控制' : '机器人控制'))
 
-const talk = ref(false)
+
 const rtkOpen = ref(false)
 const gps = computed(() => navState.value?.gps ?? null)
 
@@ -207,31 +208,21 @@ async function toggleNavQuick(modeLabel: string) {
     })
     return
   }
-  const params: Record<string, unknown> = { mode: modeLabel }
+  const params: Record<string, unknown> = {}
   if (!isGpsMap.value && navMapId.value) params.map_id = navMapId.value
   await runBizOp('nav.start', params, `已发送开启${modeLabel}指令`)
 }
 
-/* 视频源（优先 home.video，其次 desc.video） */
-const cams = computed(() => {
-  const src = home.value?.video?.length ? home.value.video : (desc.value.video ?? [])
-  const list = src.slice(0, 2).map((v: any, i: number) => ({
-    k: v.key || `c${i}`,
-    t: v.label || (i ? '辅助视频' : '主视频'),
-    protocol: (v.protocol || '').toUpperCase(),
-    url: v.url || '',
-  }))
-  while (list.length < 2) {
-    list.push({ k: `c${list.length}`, t: list.length ? '辅助视频' : '主视频', protocol: '', url: '' })
-  }
-  return list
-})
+const cams = computed(() => (home.value?.video ?? []).map((v, i) => ({
+  k: v.key || String(v.channel_id ?? i),
+  t: v.label || v.name || '相机 ' + (i + 1),
+  reason: channelMessage(v), url: v.whep_url, sub: v.whep_sub_url, codec: v.codec,
+})))
 const camBox: Record<string, HTMLDivElement | null> = {}
 const camRef: Record<string, { reconnect: () => void } | null> = {}
 const subStream = reactive<Record<string, boolean>>({})
 const toggleSub = (k: string) => {
   subStream[k] = !subStream[k]
-  camRef[k]?.reconnect()
   message.success(`已切换到${subStream[k] ? '子码流' : '主码流'}`)
 }
 const fs = ref('')
@@ -258,16 +249,16 @@ const fullMap = () => {
   <div class="hm">
     <!-- ============ 左 ============ -->
     <div class="hm-col">
-      <div class="pp-panel hm-cam">
+      <div v-if="cams.length" class="pp-panel hm-cam">
         <div class="pp-panel-h"><h3>实时视频</h3></div>
         <div class="hm-vlist">
           <div v-for="c in cams" :key="c.k" :ref="(el) => (camBox[c.k] = el as HTMLDivElement)" class="hm-box hm-vbox">
-            <WebRtcVideo v-if="on && c.url" :ref="(el) => (camRef[c.k] = el as any)" :url="c.url" :hud="false" />
+            <WebRtcVideo v-if="!c.reason && c.url" :ref="(el) => (camRef[c.k] = el as any)" :url="subStream[c.k] && c.sub || c.url" :label="c.t" fit="contain" />
             <div v-else class="hm-empty">
-              {{ c.t }}{{ c.protocol ? ` (${c.protocol})` : '' }} · {{ on ? '视频流服务待接入' : '设备离线' }}
+              {{ c.t }} · {{ c.reason }}
             </div>
             <div class="hm-vact">
-              <a-tooltip :title="`切换到${subStream[c.k] ? '主码流' : '子码流'}`">
+              <a-tooltip v-if="c.sub" :title="`切换到${subStream[c.k] ? '主码流' : '子码流'}`">
                 <button type="button" class="tx" :disabled="!on || !c.url" @click="toggleSub(c.k)">{{ subStream[c.k] ? '子' : '主' }}</button>
               </a-tooltip>
               <a-tooltip title="手动重连">
@@ -326,7 +317,7 @@ const fullMap = () => {
             <a-radio-group v-model:value="mapMode" size="small">
               <a-radio-button value="cloud">点云</a-radio-button>
               <a-radio-button value="grid">栅格</a-radio-button>
-              <a-radio-button value="sat">卫星</a-radio-button>
+              <a-radio-button v-if="isGpsMap" value="sat">卫星</a-radio-button>
             </a-radio-group>
             <a-tooltip title="定位机器人"><a-button type="text" size="small" @click="emit('go', 'nav', 'loc')"><AimOutlined /></a-button></a-tooltip>
             <a-tooltip title="全屏"><a-button type="text" size="small" @click="fullMap"><ExpandOutlined /></a-button></a-tooltip>
@@ -335,7 +326,7 @@ const fullMap = () => {
         <div ref="mapBox" class="hm-box">
           <MapSlot
             v-if="on"
-            :mode="mapMode"
+            :mode="mapMode" :map-data="navMapObj || maps.find(m => m.id === navMapId)"
             :zones="mapMode === 'grid'"
             :route-pts="runRoutePts"
             :pts="mapPts"
@@ -438,11 +429,6 @@ const fullMap = () => {
         <div class="pp-panel-h">
           <h3>{{ skillTitle }}</h3>
           <span class="muted sub">{{ ctlN }} 项</span>
-          <a-tooltip v-if="hasCap('voice')" :title="talk ? '关闭语音对讲' : '开启语音对讲'">
-            <a-button type="text" size="small" class="r" :class="{ 'hm-mic': talk }" :disabled="!on" @click="talk = !talk">
-              <AudioOutlined v-if="talk" /><AudioMutedOutlined v-else />
-            </a-button>
-          </a-tooltip>
         </div>
         <div class="hm-cp">
           <ControlPanel :key="curId" :device-id="curId" :desc="desc" scope="biz" variant="panel" :cols="2" rich-btn :exclude="['safety', 'navigation', 'task']" />
@@ -468,28 +454,28 @@ const fullMap = () => {
               :options="maps.map((m) => ({ value: m.id, label: m.name }))"
             />
             <span class="tg">
-              <button type="button" :class="{ on: hasNav }" :disabled="!on || (!isGpsMap && !hasNav && !navMapId)" @click="toggleNavQuick(isGpsMap ? '卫星定位' : '激光导航')">
+              <button type="button" :class="{ on: hasNav }" :disabled="!canTask || (!isGpsMap && !hasNav && !navMapId)" @click="toggleNavQuick(isGpsMap ? '卫星定位' : '激光导航')">
                 {{ hasNav ? '关闭定位' : '开启定位' }}
               </button>
-              <button v-if="hasNav" type="button" :class="{ on: navPaused }" :disabled="!on" @click="runBizOp(navPaused ? 'nav.resume' : 'nav.pause', {}, navPaused ? '已恢复导航' : '已暂停导航')">
+              <button v-if="hasNav" type="button" :class="{ on: navPaused }" :disabled="!canTask" @click="runBizOp(navPaused ? 'nav.resume' : 'nav.pause', {}, navPaused ? '已恢复导航' : '已暂停导航')">
                 {{ navPaused ? '恢复' : '暂停' }}
               </button>
             </span>
           </div>
-          <div v-if="taskTypes.includes('track')" class="ln">
+          <div v-if="bizCaps.task && taskTypes.includes('track')" class="ln">
             <label>循迹任务</label>
             <a-select v-model:value="rSel" size="small" placeholder="选择路线" :options="navRoutes.map((r) => ({ value: r.id, label: r.name }))" />
-            <a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('track', { routeId: rSel })">下发</a-button>
+            <a-button size="small" type="primary" :disabled="!canTask || !!run" @click="openLaunch('track', { routeId: rSel })">下发</a-button>
           </div>
-          <div v-if="taskTypes.includes('point')" class="ln">
+          <div v-if="bizCaps.task && taskTypes.includes('point')" class="ln">
             <label>发布点任务</label>
             <a-select v-model:value="pSel" size="small" placeholder="选择任务组" :options="pointGroups.map((g) => ({ value: g.id, label: g.name }))" />
-            <a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('point', { groupId: pSel })">下发</a-button>
+            <a-button size="small" type="primary" :disabled="!canTask || !!run" @click="openLaunch('point', { groupId: pSel })">下发</a-button>
           </div>
           <div v-if="bizCaps.task" class="ln">
             <label>多任务组</label>
             <a-select v-model:value="mSel" size="small" placeholder="选择多任务组" :options="taskChains.map((c) => ({ value: c.id, label: c.name }))" />
-            <a-button size="small" type="primary" :disabled="!on || !!run" @click="openLaunch('chain', { chainId: mSel })">下发</a-button>
+            <a-button size="small" type="primary" :disabled="!canTask || !!run" @click="openLaunch('chain', { chainId: mSel })">下发</a-button>
           </div>
         </div>
       </div>
@@ -516,7 +502,7 @@ const fullMap = () => {
 .hm-col .r { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .hm-col .sub { margin-left: 8px; font-size: 12px; }
 .hm-grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.hm-cam { flex: none; display: flex; flex-direction: column; } .hm-vlist { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.hm-cam { flex: none; display: flex; flex-direction: column; } .hm-vlist { max-height: 52vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 .hm-cam .hm-box { aspect-ratio: 16 / 9; flex: none; margin: 0; }
 .hm-cam .hm-box:fullscreen { aspect-ratio: auto; }
 .hm-vact { position: absolute; right: 8px; bottom: 8px; z-index: 2; display: flex; gap: 4px; opacity: 0; transition: opacity .18s; }

@@ -36,7 +36,11 @@ export function usePortal() {
   const router = useRouter()
   const hour = new Date().getHours()
   const greet = hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好'
-  const ok = (m: ModuleDef) => m.roles.includes(session.role)
+  const ok = (m: ModuleDef) => {
+    if (m.key === 'device') return session.hasPage('robots')
+    if (m.key === 'biz') return session.hasPage('biz')
+    return m.roles.includes(session.role)
+  }
   const available = computed(() => MODULES.filter(ok).length)
   function enter(m: ModuleDef) {
     if (!ok(m)) { toast('当前角色（' + ROLES[session.role].name + '）无权访问「' + m.title + '」', { type: 'warn' }); return }

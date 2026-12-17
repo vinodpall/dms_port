@@ -44,6 +44,12 @@ class WsClient {
   private reconnectTimer: number | null = null
   private backoffMs = 1000
   private closedManually = false
+  private teleopErrors = new Set<(id: number | undefined, message: string) => void>()
+  onTeleopError(fn: (id: number | undefined, message: string) => void) {
+    this.teleopErrors.add(fn)
+    return () => this.teleopErrors.delete(fn)
+  }
+
   private ackWaiters: AckWaiter[] = []
 
   get connected(): boolean {
@@ -133,6 +139,7 @@ class WsClient {
                 this.pingTimer = null
               }
               this.rejectAllWaiters('WebSocket 连接已断开')
+              this.teleopErrors.forEach(fn => fn(undefined, '实时连接中断，请重新申请控制权'))
             }
             if (!settled) {
               settled = true
@@ -164,6 +171,9 @@ class WsClient {
     if (msg.type === 'pong') return
 
     if (msg.type === 'ack') {
+      if (msg.op === 'teleop.move' && msg.ok === false) {
+        this.teleopErrors.forEach(fn => fn(msg.device_id, msg.message || '已失去控制权'))
+      }
       const idx = this.ackWaiters.findIndex(
         (w) => w.op === msg.op && (w.deviceId === undefined || w.deviceId === msg.device_id),
       )

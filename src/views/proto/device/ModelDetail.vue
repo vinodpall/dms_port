@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import { useSession } from '@/stores/session'
 /** 型号详情弹窗：展示型号规格、实时设备统计及插件描述（支持原始 vs 覆盖对比） */
 import { computed, ref, watch } from 'vue'
 import DeviceGlyph from '@/components/proto/DeviceGlyph.vue'
 import { STATUSES, STATUS_META, typeMeta, type DeviceModel } from '@/models/device'
 import CapTags from '@/components/plugin/CapTags.vue'
 import { deviceModelsApi } from '@/api/devices'
-import { normalizeDescriptor, runtimeDescriptorOf, runtimePluginOf } from '@/plugins/runtime'
+import { normalizeDescriptor, modelDescriptorOf, runtimePluginOf } from '@/plugins/runtime'
 import { GROUP_META } from '@/plugins/types'
 import { fleet, loadModelDescriptor } from './store'
 
+const session = useSession()
 const props = defineProps<{ open: boolean; model: DeviceModel | null }>()
 const emit = defineEmits<{ 'update:open': [boolean]; edit: [DeviceModel] }>()
 
@@ -41,7 +43,7 @@ watch(
 const desc = computed(() =>
   showRaw.value && rawDescData.value
     ? rawDescData.value
-    : runtimeDescriptorOf(m.value?.code || m.value?.id),
+    : modelDescriptorOf(m.value?.id),
 )
 const plugin = computed(() => runtimePluginOf(desc.value.pluginId || m.value?.pluginId))
 const ctrlGroups = computed(() =>
@@ -94,7 +96,7 @@ const specs = computed(() =>
         <div class="md-ctl"><div v-for="x in ctrlGroups" :key="x.g"><dt>{{ x.g }}</dt><dd>{{ x.items.join('、') }}</dd></div></div>
         <p class="muted md-tl">上报字段：{{ desc.telemetry.map((f: any) => f.label).join('、') || '—' }}</p>
       </div>
-      <div class="md-foot"><a-button @click="emit('update:open', false)">关闭</a-button><a-button type="primary" @click="emit('edit', m)">编辑型号</a-button></div>
+      <div class="md-foot"><a-button @click="emit('update:open', false)">关闭</a-button><a-button v-if="session.can('robots:model')" type="primary" @click="emit('edit', m)">编辑型号</a-button></div>
     </div>
   </a-modal>
 </template>

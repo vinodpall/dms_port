@@ -6,7 +6,7 @@
  * 可用性统一由 ctrlState 计算（离线 / 故障 / 执行中 / 前置条件），不可用时提示原因
  */
 import { computed, reactive, ref } from 'vue'
-import { Modal } from 'ant-design-vue'
+import { Modal, message } from 'ant-design-vue'
 import {
   LoadingOutlined, CoffeeOutlined, ClearOutlined, SmileOutlined, SoundOutlined, UserAddOutlined, CompassOutlined, ReadOutlined,
   CameraOutlined, PlayCircleOutlined, UndoOutlined, HistoryOutlined, StopOutlined, AppstoreOutlined, ThunderboltOutlined,
@@ -32,7 +32,7 @@ const sections = computed(() => {
     by.get(c.group)!.push(c)
   }
   const order = props.groups ?? (Object.keys(GROUP_META) as ControlGroup[])
-  return [...by.entries()].sort((a, b) => (props.groups ? order.indexOf(a[0]) - order.indexOf(b[0]) : GROUP_META[a[0]].order - GROUP_META[b[0]].order)).map(([g, items]) => ({ g, label: GROUP_META[g]?.label ?? g, items }))
+  return [...by.entries()].sort((a, b) => (props.groups ? order.indexOf(a[0]) - order.indexOf(b[0]) : (GROUP_META[a[0]]?.order ?? 99) - (GROUP_META[b[0]]?.order ?? 99))).map(([g, items]) => ({ g, label: GROUP_META[g]?.label ?? g, items }))
 })
 const st = computed(() => stateOf(props.deviceId))
 const cs = (c: ControlDef) => ctrlState(props.deviceId, c)
@@ -50,27 +50,33 @@ const btnColor = (s: { items: ControlDef[] }, c: ControlDef) => {
 }
 
 /* ---- 执行 ---- */
-const run = (c: ControlDef, p?: Record<string, any>) => execute(props.deviceId, c, p).then(() => emit('done', c.key)).catch(() => {})
+function run(c: ControlDef, p?: Record<string, any>) {
+  const id = props.deviceId
+  const send = async () => {
+    try {
+      const result = await execute(id, c, p)
+      if (result.status === 'succeeded') emit('done', c.key)
+    } catch (e) { message.error((e as Error).message) }
+  }
+  if (c.confirm || (c.danger && c.key !== 'estop')) {
+    Modal.confirm({ title: '确认执行「' + c.label + '」？', content: c.confirm ?? '请确认现场安全。',
+      okText: '执行', cancelText: '取消', okButtonProps: { danger: c.danger }, onOk: () => { void send() } })
+  } else void send()
+}
 function click(c: ControlDef) {
   if (!cs(c).enabled) return
   if (c.params?.length) return openForm(c)
-  if (c.confirm || c.danger) {
-    Modal.confirm({ title: `确认执行「${c.label}」？`, content: c.confirm ?? '该操作存在风险，请确认现场安全。', okText: '执行', cancelText: '取消', okButtonProps: c.danger ? { danger: true } : undefined, onOk: () => { run(c) } })
-    return
-  }
   run(c)
 }
 function toggle(c: ControlDef) {
-  const on = !val(c)
-  if (on && c.confirm) { Modal.confirm({ title: `开启「${c.label}」？`, content: c.confirm, okText: '开启', cancelText: '取消', onOk: () => { run(c, { value: on }) } }); return }
-  run(c, { value: on })
+  run(c, { value: !val(c) })
 }
 const slide = reactive<Record<string, number>>({})
 const pick = (c: ControlDef, v: any) => { if (v !== val(c)) run(c, { value: v }) }
 
 /* ---- 参数表单（按 params 自动生成） ---- */
 const form = reactive<{ open: boolean; c: ControlDef | null; v: Record<string, any>; err: string }>({ open: false, c: null, v: {}, err: '' })
-function openForm(c: ControlDef) { form.c = c; form.err = ''; form.v = Object.fromEntries((c.params ?? []).map((p) => [p.key, p.default ?? (p.type === 'enum' ? Object.keys(p.options ?? {})[0] : p.type === 'number' ? p.min ?? 0 : '')])); form.open = true }
+function openForm(c: ControlDef) { form.c = c; form.err = ''; form.v = Object.fromEntries((c.params ?? []).map((p) => [p.key, p.default ?? (p.type === 'enum' ? Object.keys(p.options ?? {})[0] : p.type === 'number' ? p.min ?? 0 : p.type === 'boolean' ? false : '')])); form.open = true }
 const submitting = ref(false)
 function submit() {
   const c = form.c!; const miss = c.params!.find((p) => p.required && (form.v[p.key] == null || form.v[p.key] === ''))
@@ -88,7 +94,7 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
       <div class="cp-items" :style="{ '--cols': cols }">
         <template v-for="c in s.items" :key="c.key">
           <!-- 按钮 -->
-          <a-tooltip v-if="c.kind === 'button'" :title="cs(c).enabled ? c.desc : cs(c).reason">
+          <a-tooltip v-if="['button', 'form'].includes(c.kind)" :title="cs(c).enabled ? c.desc : cs(c).reason">
             <button v-if="variant === 'cards'" type="button" class="cp-card" :class="{ danger: c.danger, busy: running(c) }" :disabled="!cs(c).enabled" @click="click(c)">
               <span class="ic"><LoadingOutlined v-if="running(c)" /><component :is="ICONS[c.icon ?? ''] ?? ThunderboltOutlined" v-else /></span>
               <b>{{ c.label }}</b>

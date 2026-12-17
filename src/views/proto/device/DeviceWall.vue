@@ -8,54 +8,46 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { SearchOutlined, ExpandOutlined, CompressOutlined, CloseOutlined, StarOutlined, StarFilled } from '@ant-design/icons-vue'
-import CamShot from '../biz/CamShot.vue'
-import { fleet, modelOf } from './store'
-import { runtimeDescriptorOf } from '@/plugins/runtime'
+import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
+import { videoApi, channelMessage } from '@/api/video'
+import { wsClient } from '@/api/ws'
+import { fleet } from './store'
 import { TYPE_META } from '@/models/device'
 
 const MAX = 32
-interface Ch { key: string; dev: string; name: string; cam: string; status: string; area: string; seed: number; ir: boolean }
-const channels = computed<Ch[]>(() =>
-  fleet.devices.flatMap((d, di) => {
-    const descCams = runtimeDescriptorOf(d.id || d.modelCode || d.modelId).video?.map((v) => v.label)
-    const cams = descCams?.length ? descCams : modelOf(d)?.cameras?.length ? modelOf(d)!.cameras : ['前视']
-    return cams.map((c, ci) => ({
-      key: `${d.id}/${ci}`,
-      dev: d.id,
-      name: d.name,
-      cam: c,
-      status: d.status,
-      area: d.area,
-      seed: di * 7 + ci * 3 + 1,
-      ir: c.includes('红外'),
-    }))
-  }),
-)
+const groups = ref<Awaited<ReturnType<typeof videoApi.wall>>>([])
+const channels = computed(() => groups.value.flatMap(g => g.channels.filter(c => c.device_id != null).map(c => ({
+  key: String(c.id), dev: String(c.device_id), name: c.device_name || g.name, cam: c.name || c.video_key,
+  status: c.status, url: c.whep_url, sub: c.whep_sub_url, reason: channelMessage(c),
+}))))
+let revision = 0
+async function refreshWall() {
+  const current = ++revision
+  try {
+    const result = await videoApi.wall()
+    if (current === revision) groups.value = result
+  } catch (e) { message.error((e as Error).message) }
+}
+onMounted(refreshWall)
+const stopWall = wsClient.subscribe('video.status', refreshWall)
+onBeforeUnmount(stopWall)
 
 /* ---------- 左侧通道树 ---------- */
 const kw = ref('')
 const onlyOn = ref(false)
 const open = ref<Record<string, boolean>>({})
-const devs = computed(() => fleet.devices.filter((d) => (!onlyOn.value || d.status === 'online') && (!kw.value || `${d.name}${d.code || ''}${d.id}${d.area}`.toLowerCase().includes(kw.value.trim().toLowerCase()))))
+const devs = computed(() => fleet.devices.filter((d) => chOf(d.id).length && (!onlyOn.value || d.status === 'online') && (!kw.value || `${d.name}${d.code || ''}${d.id}${d.area}`.toLowerCase().includes(kw.value.trim().toLowerCase()))))
 const chOf = (id: string) => channels.value.filter((c) => c.dev === id)
 const sel = ref<string[]>([])
 const userTouched = ref(false)
 
-watch(
-  () => fleet.devices,
-  (list) => {
-    if (userTouched.value || sel.value.length || !list.length) return
-    sel.value = list
-      .filter((d) => d.status === 'online')
-      .slice(0, 9)
-      .map((d) => {
-        const cs = modelOf(d)?.cameras ?? []
-        const i = Math.max(0, cs.indexOf('云台'))
-        return `${d.id}/${i}`
-      })
-  },
-  { immediate: true, deep: true },
-)
+watch(channels, list => {
+  sel.value = sel.value.filter(k => list.some(c => c.key === k))
+  if (maxKey.value && !sel.value.includes(maxKey.value)) maxKey.value = ''
+  if (!userTouched.value && !sel.value.length) {
+    sel.value = list.filter(c => c.url && !c.reason).slice(0, 9).map(c => c.key)
+  }
+})
 
 const toggle = (k: string) => {
   userTouched.value = true
@@ -179,8 +171,8 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
         <div v-else class="dw-body" :class="{ feat: isFeat }" :style="isFeat ? { gridTemplateColumns: `${mainW}px minmax(0, 1fr)` } : undefined">
           <div v-if="isFeat" class="dw-mainw">
             <div v-for="(c, i) in cells.slice(0, 1)" :key="c.key" class="dw-cell" :class="{ act: active === c.key, main: true }" @click="active = c.key" @dblclick="dbl(c.key)">
-            <CamShot v-if="c.status === 'online'" :seed="c.seed" :ir="c.ir" fit />
-            <div v-else class="dw-off">{{ STATUS[c.status]?.t ?? '离线' }}<small>无视频信号</small></div>
+            <WebRtcVideo v-if="c.url && !c.reason" :url="maxKey === c.key ? c.url : c.sub || c.url" :hud="false" fit="contain" />
+            <div v-else class="dw-off">{{ c.reason }}</div>
             <div class="dw-hud"><span><i :style="{ background: STATUS[c.status]?.c ?? '#8EA6BE' }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + 1).padStart(2, '0') }}</em></div>
             <div class="dw-act" @click.stop @dblclick.stop>
               <a-tooltip title="设为主画面"><button type="button" @click="setMain(c.key)"><StarFilled v-if="featured && mainKey === c.key" /><StarOutlined v-else /></button></a-tooltip>
@@ -191,8 +183,8 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
           </div>
           <div class="dw-grid" :style="gridStyle">
             <div v-for="(c, i) in subs" :key="c.key" class="dw-cell" :class="{ act: active === c.key, main: false }" @click="active = c.key" @dblclick="dbl(c.key)">
-            <CamShot v-if="c.status === 'online'" :seed="c.seed" :ir="c.ir" fit />
-            <div v-else class="dw-off">{{ STATUS[c.status]?.t ?? '离线' }}<small>无视频信号</small></div>
+            <WebRtcVideo v-if="c.url && !c.reason" :url="maxKey === c.key ? c.url : c.sub || c.url" :hud="false" fit="contain" />
+            <div v-else class="dw-off">{{ c.reason }}</div>
             <div class="dw-hud"><span><i :style="{ background: STATUS[c.status]?.c ?? '#8EA6BE' }" />{{ c.name }} · {{ c.cam }}</span><em class="mono">{{ String(i + (isFeat ? 2 : 1)).padStart(2, '0') }}</em></div>
             <div class="dw-act" @click.stop @dblclick.stop>
               <a-tooltip title="设为主画面"><button type="button" @click="setMain(c.key)"><StarFilled v-if="featured && mainKey === c.key" /><StarOutlined v-else /></button></a-tooltip>

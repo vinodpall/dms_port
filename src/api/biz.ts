@@ -1,3 +1,4 @@
+import type { VideoChannel } from './video'
 import { api } from './client'
 import type { PageResult } from './system'
 import type { DeviceOut } from './devices'
@@ -45,6 +46,8 @@ export interface BizPointParamDef {
 }
 
 export interface BizCapabilities {
+  map_apply?: boolean
+  actions_by_type?: Record<string, string[]>
   map: boolean
   navigation: boolean
   task: boolean
@@ -70,7 +73,7 @@ export interface BizNavState {
 export interface BizHomeOut {
   device: BizDeviceSummary
   capabilities: BizCapabilities
-  video: { key: string; label: string; protocol?: string; ir?: boolean; url?: string }[]
+  video: VideoChannel[]
   state: Record<string, any> | null
   nav: BizNavState | null
   teleop?: Record<string, unknown> | null
@@ -377,7 +380,7 @@ export const bizApi = {
   listDevices: () => api.get<BizDeviceSummary[]>('/biz/devices'),
   getDeviceHome: (deviceId: number) => api.get<BizHomeOut>(`/biz/devices/${deviceId}/home`),
   op: (deviceId: number, op: string, params: Record<string, unknown> = {}) =>
-    api.post<Record<string, unknown>>(`/biz/devices/${deviceId}/ops/${encodeURIComponent(op)}`, { params }),
+    api.post<{ request_id: string; timeout_ms?: number; label?: string }>(`/biz/devices/${deviceId}/ops/${encodeURIComponent(op)}`, { params }),
 
   // 数据包 (2)
   listBags: (deviceId: number) => api.get<BizBagOut[]>('/biz/bags', { device_id: deviceId }),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** WebRTC 实时视频（SRS），带连接状态、自动重连、HUD 与全屏 */
+/** WebRTC 实时视频（WHEP），带连接状态、自动重连、HUD 与全屏 */
 import { onMounted, ref, watch } from 'vue'
 import { useWebRtc } from './webrtc'
 
@@ -26,7 +26,6 @@ defineExpose({ full, reconnect: start })
         <a-button size="small" @click="start">重新连接</a-button>
       </template>
       <template v-else><a-spin size="small" /><span>{{ status === 'retrying' ? `重连中（第 ${retries} 次）…` : '正在连接视频流…' }}</span></template>
-      <small class="url mono">{{ url.replace(/^webrtc:\/\/[^/]+/, '') }}</small>
     </div>
   </div>
 </template>

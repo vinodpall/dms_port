@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watchEffect } from 'vue'
+import { computed, reactive, ref, watch, watchEffect } from 'vue'
 import { PlusOutlined, MinusOutlined, CompressOutlined } from '@ant-design/icons-vue'
 import PointCloudView from '@/components/viz/PointCloudView.vue'
 import SatMap from '@/components/viz/SatMap.vue'
-import { loadGridImage, RAW_GRID } from '@/components/viz/gridmap'
-import { MAP_FILES } from '@/config/media'
+import type { BizMapOut } from '@/api/biz'
+import { message } from 'ant-design-vue'
 import { isGpsMap, ZONE_COLORS } from './store'
-import { ROUTE_SET, GRID_RECT, toReal, toLngLat, fromLngLat, yawToReal, SAT_CENTER, type P } from './geo'
+import { ROUTE_SET, UNIT, toFrame, toReal, toLngLat, fromLngLat, yawToReal, SAT_CENTER, type P } from './geo'
 /**
  * 巡检地图：栅格（真实 PGM）/ 点云（three.js 三维）/ 卫星（高德在线卫星图）底图 + 功能区 + 路线 + 任务点 + 机器人位姿。
  * 栅格模式支持滚轮缩放、拖拽平移；坐标系 160×100（见 geo.ts）
@@ -16,6 +16,7 @@ export interface MapCustomZone { name: string; type: string; shape?: string; pts
 
 const props = withDefaults(
   defineProps<{
+    mapData?: BizMapOut | null
     seed?: number
     mode?: 'grid' | 'cloud' | 'sat' | 'blank'
     zones?: boolean
@@ -77,13 +78,6 @@ watchEffect(() => {
 })
 const emit = defineEmits<{ pick: [x: number, y: number] }>()
 const uid = Math.random().toString(36).slice(2, 7)
-const AREAS = [
-  { x: 82, y: 17, t: '中心庭院' },
-  { x: 97, y: 52, t: '东楼' },
-  { x: 70, y: 86, t: '南侧连廊' },
-  { x: 116, y: 80, t: '东侧通道' },
-]
-
 const pathStr = (r: P[]) => (r.length ? 'M' + r.map((p) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(' L') : '')
 
 function polyLen(r: P[]): number {
@@ -138,15 +132,6 @@ const allGhosts = computed<P[][]>(() => {
   return list
 })
 
-const ZONE_SHAPES = [
-  { k: 'forbid', x: 44, y: 30, w: 10, h: 8, c: '#FF7A7A' },
-  { k: 'forbid', x: 89, y: 51, w: 9, h: 6, c: '#FF7A7A' },
-  { k: 'stair', x: 119, y: 44, w: 8, h: 7, c: '#FFC15C' },
-  { k: 'slope', x: 103, y: 66, w: 8, h: 9, c: '#B48CFF' },
-  { k: 'narrow', x: 109, y: 31, w: 6, h: 7, c: '#2ED3E6' },
-  { k: 'grass', x: 76, y: 14, w: 11, h: 7, c: '#45E3A8' },
-]
-
 const zoneColor = (t: string) => ZONE_COLORS[t] ?? '#2ED3E6'
 const zoneFill = (t: string) =>
   ['forbid', 'stair', 'slope', 'narrow', 'grass'].includes(t) ? `url(#z-${t}-${uid})` : `${zoneColor(t)}26`
@@ -154,31 +139,19 @@ const polyPoints = (pts?: P[]) => (pts ?? []).map((p) => `${p[0].toFixed(2)},${p
 const ptColor = (st?: string) => (st === 'done' ? '#26C6DA' : st === 'bad' ? '#FF7A7A' : '#14253B')
 
 /* ---------- 栅格底图 ---------- */
-const gridUrl = ref('')
-const gridErr = ref('')
-/* 实时建图：栅格从机器人位置向外逐步显现 */
-const liveR = ref(0)
-let liveTm = 0
-watchEffect(() => {
-  clearInterval(liveTm)
-  if (props.live && props.mode === 'grid') {
-    liveR.value = 4
-    liveTm = window.setInterval(() => {
-      liveR.value = liveR.value > 110 ? 4 : liveR.value + 0.6
-    }, 200)
-  }
+// 机器人坐标通过统一的 toFrame 投影到 SVG。图像从左上角向下，地图原点在左下角。
+const loaded = ref(false)
+const grid = computed(() => {
+  const m = props.mapData
+  if (!m?.preview_url || !m.origin || !m.width || !m.height || !m.resolution || m.resolution <= 0) return null
+  const { x, y, yaw = 0 } = m.origin
+  if (![x, y, yaw].every(Number.isFinite) || yaw !== 0) return null
+  const w = m.width * m.resolution / UNIT
+  const h = m.height * m.resolution / UNIT
+  const origin = toFrame(x, y)
+  return { url: m.preview_url, x: origin.x - h, y: origin.y - w, width: w, height: h }
 })
-onBeforeUnmount(() => clearInterval(liveTm))
-onMounted(() => {
-  loadGridImage(MAP_FILES.pgm, true, RAW_GRID)
-    .then((u) => {
-      gridUrl.value = u
-    })
-    .catch((e) => {
-      gridErr.value = (e as Error).message
-    })
-})
-
+watch(() => grid.value?.url, () => { loaded.value = false })
 /* ---------- 缩放 / 平移 ---------- */
 const vb = reactive({ x: 0, y: 0, w: 160, h: 100 })
 const viewBox = computed(() => `${vb.x} ${vb.y} ${vb.w} ${vb.h}`)
@@ -246,7 +219,10 @@ const onClick = (e: MouseEvent) => {
   }
   if (!props.pick) return
   const p = toSvg(e.clientX, e.clientY)
-  emit('pick', +p.x.toFixed(1), +p.y.toFixed(1))
+  const g = grid.value
+  if (!g || !loaded.value) return message.warning('缺少可用的标定底图，暂时无法选点')
+  if (p.x < g.x || p.x > g.x + g.height || p.y < g.y || p.y > g.y + g.width) return message.warning('请选择地图范围内的位置')
+  emit('pick', p.x, p.y)
 }
 
 /* ---------- 点云 / 卫星叠加 ---------- */
@@ -290,8 +266,10 @@ const cloudRobotLabel = computed(() => props.robotLabel || (isGpsMap.value ? '�
 
 <template>
   <div class="bm-wrap">
+  <span v-if="mode === 'cloud'" class="bm-note">示例点云 · 非设备实景</span>
+  <span v-else-if="mode === 'grid' && !loaded" class="bm-note">{{ live ? '正在录制数据包' : '暂无可用底图 · 仅显示坐标数据' }}</span>
   <PointCloudView v-if="used.cloud" v-show="mode === 'cloud'" :route="cloudRoute" :done="draw === null ? progress : 1" :pts="cloudPts" :robot="cloudRobot" :robot-label="cloudRobotLabel" :live="live" :toolbar="cloudBar" />
-  <SatMap v-if="used.sat" v-show="mode === 'sat'" :center="satCenter" :route="satRoute" :done="satDone" :ghost="satGhost" :pts="satPts" :robot="satRobot" :arrow="satArrow" :pick="pick" @pick="onSatPick" />
+  <SatMap v-if="used.sat" v-show="mode === 'sat'" :center="satCenter" :route="satRoute" :done="satDone" :ghost="satGhost" :pts="satPts" :robot="satRobot" :arrow="satArrow" :pick="false" />
   <template v-if="mode === 'grid' || mode === 'blank'">
   <svg ref="svgEl" class="bm" :class="{ pick, pan: controls && zoomed }" :viewBox="viewBox" preserveAspectRatio="xMidYMid meet" @click="onClick" @wheel="onWheel" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp">
     <defs>
@@ -308,10 +286,9 @@ const cloudRobotLabel = computed(() => props.robotLabel || (isGpsMap.value ? '�
     <rect x="-200" y="-200" width="560" height="500" :fill="light && mode === 'grid' ? '#ffffff' : '#101f33'" />
     <rect v-if="!(light && mode === 'grid')" x="-200" y="-200" width="560" height="500" :fill="`url(#g-${uid})`" />
     <template v-if="mode === 'grid'">
-      <clipPath v-if="live" :id="`lv-${uid}`"><circle :cx="robot?.x ?? 80" :cy="robot?.y ?? 50" :r="liveR" /></clipPath>
-      <image v-if="gridUrl" :clip-path="live ? `url(#lv-${uid})` : undefined" :href="gridUrl" :x="GRID_RECT.x" :y="GRID_RECT.y" :width="GRID_RECT.w" :height="GRID_RECT.h" preserveAspectRatio="none" class="bm-img" />
-      <text v-else x="80" y="50" class="bm-room">{{ gridErr ? '栅格地图加载失败' : '栅格地图加载中…' }}</text>
-      <template v-if="labels && gridUrl"><text v-for="r in AREAS" :key="r.t" :x="r.x" :y="r.y" class="bm-room">{{ r.t }}</text></template>
+      <image v-if="grid" :key="grid.url" :href="grid.url" :width="grid.width" :height="grid.height"
+        :transform="`translate(${grid.x} ${grid.y + grid.width}) rotate(-90)`" preserveAspectRatio="none"
+        @load="loaded = true" @error="loaded = false" class="bm-img" />
     </template>
 
     <!-- 功能区 -->
@@ -321,9 +298,6 @@ const cloudRobotLabel = computed(() => props.robotLabel || (isGpsMap.value ? '�
           <polyline v-if="z.shape === 'line' && (z.pts?.length ?? 0) >= 2" :points="polyPoints(z.pts)" fill="none" :stroke="zoneColor(z.type)" stroke-width=".9" stroke-linecap="round" />
           <polygon v-else-if="(z.pts?.length ?? 0) >= 3" :points="polyPoints(z.pts)" :fill="zoneFill(z.type)" :stroke="zoneColor(z.type)" stroke-width=".45" :stroke-dasharray="edit ? '1 .8' : ''" />
         </template>
-      </template>
-      <template v-else>
-        <rect v-for="(z, i) in ZONE_SHAPES" :key="i" :x="z.x" :y="z.y" :width="z.w" :height="z.h" :fill="`url(#z-${z.k}-${uid})`" :stroke="z.c" stroke-width=".35" :stroke-dasharray="edit ? '1 .8' : ''" />
       </template>
     </g>
 
@@ -369,6 +343,7 @@ const cloudRobotLabel = computed(() => props.robotLabel || (isGpsMap.value ? '�
 </template>
 
 <style scoped>
+.bm-note { position: absolute; top: 12px; left: 12px; z-index: 2; padding: 5px 9px; color: #d9eefb; background: #102641dd; border-radius: 5px; pointer-events: none; font-size: 12px; }
 .bm-wrap { position: relative; width: 100%; height: 100%; }
 .bm-wrap > :deep(.pcv), .bm-wrap > :deep(.sat) { position: absolute; inset: 0; }
 .bm { display: block; width: 100%; height: 100%; touch-action: none; } .bm.pan { cursor: grab; } .bm.pick { cursor: crosshair; }

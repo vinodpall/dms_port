@@ -21,12 +21,12 @@ import {
 import { scenesApi, type SceneOut } from '@/api/scenes'
 import { wsClient } from '@/api/ws'
 import {
-  ensure,
+  ensure, stateOf, updateDeviceStatus, updatePluginStatus, normalizeDescriptor, registerModelDescriptor,
   hydrateDeviceCommands,
   hydrateDeviceLogs,
   hydrateDeviceState,
   registerDescriptor,
-  registerDeviceNumId,
+  registerDeviceModel,
   registerPluginMeta,
   runtimeDescriptorOf,
 } from '@/plugins/runtime'
@@ -42,7 +42,7 @@ export const fleet = reactive({
 
 export const deviceOverview = ref<DeviceOverviewOut | null>(null)
 export const deviceLoading = ref(false)
-let initialized = false
+let generation = 0
 let unsubGlobalWs: (() => void) | null = null
 
 const CAT_COLORS: Record<string, { color: string; icon: GlyphKey; metrics: TypeMeta['metrics'] }> = {
@@ -96,16 +96,14 @@ export function mapModelOut(m: ModelOut): DeviceModel {
   }
 }
 
-export function mapDeviceOut(d: DeviceOut): Device {
+export function mapDeviceRow(d: DeviceOut): Device {
   const id = String(d.id)
-  const modelKey = d.model_code || String(d.model_id)
-  registerDeviceNumId(id, d.id, modelKey)
 
   const mappedStatus = (['online', 'offline', 'fault', 'maintenance'].includes(d.status)
     ? d.status
     : 'offline') as DeviceStatus
 
-  const dev: Device = {
+  return {
     id,
     numId: d.id,
     code: d.code,
@@ -138,13 +136,18 @@ export function mapDeviceOut(d: DeviceOut): Device {
     version: d.version,
     tm: { speed: 0, latency: 0, x: 0, y: 0, yaw: 0 },
   }
+}
 
-  ensure(id, modelKey, {
+function mapDeviceOut(d: DeviceOut): Device {
+  const dev = mapDeviceRow(d)
+  const { id, status: mappedStatus } = dev
+  registerDeviceModel(id, d.model_id)
+  updateDeviceStatus(id, mappedStatus)
+  if (d.plugin_id && d.plugin_online != null) updatePluginStatus(d.plugin_id, d.plugin_online)
+  if (!stateOf(id)) ensure(id, d.model_code || String(d.model_id), {
     online: mappedStatus === 'online' || mappedStatus === 'fault',
-    fault: mappedStatus === 'fault',
-    status: mappedStatus === 'maintenance' ? 'maintenance' : d.run_status || mappedStatus,
-    values: { battery: dev.battery },
-    numId: d.id,
+    status: d.run_status ?? undefined,
+    values: d.battery != null ? { battery: d.battery } : {},
   })
 
   return dev
@@ -224,8 +227,30 @@ export async function refreshDevices() {
   return fleet.devices
 }
 
-export async function initDeviceStore(force = false) {
-  if (initialized && !force) return
+export function watchFleetStatus(rows: () => Device[], onChange: (type: string) => void) {
+  return wsClient.subscribe(['device.status', 'device.plugins'], (msg) => {
+    const data = msg.data as { id?: number; device_id?: number; status?: DeviceStatus; plugin_id?: string; online?: boolean }
+    if (msg.type === 'device.status' && data?.status) {
+      const numId = Number(data.id ?? data.device_id)
+      const dev = rows().find(x => x.numId === numId)
+      if (dev) dev.status = data.status
+      updateDeviceStatus(String(numId), data.status)
+    } else if (msg.type === 'plugin.status' && data?.plugin_id && data.online != null) {
+      updatePluginStatus(data.plugin_id, data.online)
+      for (const d of rows()) if (d.pluginId === data.plugin_id) d.pluginOnline = data.online
+    } else return
+    onChange(msg.type)
+  })
+}
+
+export function teardownDeviceStore() {
+  generation++
+  unsubGlobalWs?.()
+  unsubGlobalWs = null
+}
+
+export async function initDeviceStore() {
+  const current = ++generation
   deviceLoading.value = true
   try {
     await Promise.allSettled([
@@ -236,40 +261,25 @@ export async function initDeviceStore(force = false) {
       refreshScenesList(),
       refreshDevices(),
     ])
-    initialized = true
+    if (current !== generation) return
     if (!unsubGlobalWs) {
-      unsubGlobalWs = wsClient.subscribe(['device.status', 'device.plugins'], (msg) => {
-        if (msg.type === 'device.status') {
-          const data = (msg.data ?? {}) as Record<string, any>
-          if (data.device_id != null && data.status) {
-            const dev = fleet.devices.find((x) => x.numId === Number(data.device_id))
-            if (dev) {
-              dev.status = data.status as DeviceStatus
-            }
-          }
-          refreshOverview().catch(() => {})
-        } else if (msg.type === 'device.plugin') {
-          refreshPlugins().catch(() => {})
-          refreshOverview().catch(() => {})
-        }
+      unsubGlobalWs = watchFleetStatus(() => fleet.devices, type => {
+        if (type === 'plugin.status') refreshPlugins().catch(() => {})
+        refreshOverview().catch(() => {})
       })
     }
   } finally {
-    deviceLoading.value = false
+    if (current === generation) deviceLoading.value = false
   }
 }
 
 export async function loadModelDescriptor(modelNumId: number, raw = false) {
   const resp = await deviceModelsApi.descriptor(modelNumId, raw)
   const mod = fleet.models.find((m) => m.numId === modelNumId)
-  const keys = [String(modelNumId), mod?.code].filter(Boolean) as string[]
   if (!raw && resp) {
-    return registerDescriptor(
-      keys,
-      resp,
-      undefined,
-      mod ? { code: mod.code || mod.id, name: mod.name, category: mod.type } : undefined,
-    )
+    const descriptor = normalizeDescriptor(resp, mod?.pluginId ?? '', mod ? { code: mod.code || mod.id, name: mod.name, category: mod.type } : undefined)
+    registerModelDescriptor(modelNumId, descriptor)
+    return descriptor
   }
   return resp
 }
@@ -277,19 +287,19 @@ export async function loadModelDescriptor(modelNumId: number, raw = false) {
 export async function loadDeviceDetailBundle(numId: number) {
   const [detail, descResp, stateResp, cmdPage, logPage] = await Promise.all([
     devicesApi.get(numId),
-    devicesApi.descriptor(numId).catch(() => null),
-    devicesApi.state(numId).catch(() => null),
+    devicesApi.descriptor(numId),
+    devicesApi.state(numId),
     devicesApi.listCommands(numId, { size: 50 }).catch(() => ({ items: [] as CommandLogOut[] })),
     devicesApi.listLogs(numId, { size: 100 }).catch(() => ({ items: [] as DeviceLogOut[] })),
   ])
 
+  if (detail.id !== numId || descResp?.device_id !== numId || stateResp?.device_id !== numId ||
+      descResp.model.id !== detail.model_id) throw new Error('设备或型号信息不一致，请刷新后重试')
   const id = String(detail.id)
-  const modelKey = detail.model_code || String(detail.model_id)
-  registerDeviceNumId(id, detail.id, modelKey)
-
+  const mapped = mapDeviceOut(detail)
   if (descResp) {
     registerDescriptor(
-      [id, detail.model_id, detail.model_code, descResp.descriptor?.model?.code],
+      id,
       descResp.descriptor,
       descResp.plugin ?? null,
       descResp.model,
@@ -301,7 +311,6 @@ export async function loadDeviceDetailBundle(numId: number) {
   hydrateDeviceCommands(id, cmdPage.items ?? [])
   hydrateDeviceLogs(id, logPage.items ?? [])
 
-  const mapped = mapDeviceOut(detail)
   const idx = fleet.devices.findIndex((x) => x.numId === detail.id)
   if (idx >= 0) fleet.devices.splice(idx, 1, mapped)
   else fleet.devices.unshift(mapped)
@@ -318,14 +327,7 @@ export const countOf = (modelId: string) => {
   return m?.deviceCount ?? fleet.devices.filter((d) => d.modelId === modelId).length
 }
 
-export const rtOf = (d: Device) =>
-  ensure(d.id, d.modelCode || d.modelId, {
-    online: d.status === 'online' || d.status === 'fault',
-    fault: d.status === 'fault',
-    status: d.status === 'maintenance' ? 'maintenance' : d.runStatus || d.status,
-    values: { battery: d.battery, speed: d.tm.speed, latency: d.tm.latency, pose: { x: d.tm.x, y: d.tm.y, yaw: d.tm.yaw } },
-    numId: d.numId,
-  })
+export const rtOf = (d: Device) => stateOf(d.id)
 
 export const pluginDevices = (pid: string) => fleet.devices.filter((d) => d.pluginId === pid)
 export const descriptorForDevice = (d?: Device | null) =>
@@ -388,6 +390,7 @@ export async function updateModelItem(numId: number, data: ModelUpdateIn) {
   const mapped = mapModelOut(updated)
   const i = fleet.models.findIndex((x) => x.numId === numId)
   if (i >= 0) fleet.models.splice(i, 1, mapped)
+  await Promise.allSettled([loadModelDescriptor(numId), refreshDevices()])
   return mapped
 }
 

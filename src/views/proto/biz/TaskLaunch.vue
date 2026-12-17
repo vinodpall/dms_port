@@ -6,7 +6,7 @@ import { CheckCircleFilled, CloseCircleFilled, ReloadOutlined } from '@ant-desig
 import { bizApi, type BizCheckItem } from '@/api/biz'
 import { ApiError } from '@/api/client'
 import {
-  curNumId,
+  curNumId, canTask,
   launchReq,
   pointGroups,
   refreshHome,
@@ -39,7 +39,11 @@ const routeTrackGroups = computed(() =>
 const targetType = computed<'group' | 'chain'>(() => (kind.value === 'chain' ? 'chain' : 'group'))
 const targetId = computed<number | undefined>(() => (kind.value === 'chain' ? cid.value : gid.value))
 
+let checkSeq = 0
 async function runPrecheck() {
+  const seq = ++checkSeq
+  checkOk.value = false
+  checking.value = false
   if (!launchReq.open || !curNumId.value || !targetId.value) {
     checks.value = []
     checkOk.value = false
@@ -53,13 +57,15 @@ async function runPrecheck() {
       target_id: targetId.value,
       laps: targetType.value === 'group' ? laps.value : 1,
     })
+    if (seq !== checkSeq) return
     checks.value = res.checks ?? []
     checkOk.value = Boolean(res.ok ?? res.ready ?? checks.value.every((c) => c.ok))
   } catch (e: any) {
+    if (seq !== checkSeq) return
     checks.value = [{ item: '前置检查', ok: false, message: e?.message || '检查失败' }]
     checkOk.value = false
   } finally {
-    checking.value = false
+    if (seq === checkSeq) checking.value = false
   }
 }
 
@@ -111,6 +117,7 @@ const fixAction = (label: string) => {
 }
 
 async function submitRun() {
+  if (!canTask.value || !checkOk.value || checking.value || submitting.value) return
   if (!curNumId.value || !targetId.value) return message.error('请选择执行目标')
   submitting.value = true
   try {
@@ -147,7 +154,7 @@ async function submitRun() {
     :width="520"
     ok-text="开始任务"
     :confirm-loading="submitting"
-    :ok-button-props="{ disabled: !targetId || checking || !checkOk }"
+    :ok-button-props="{ disabled: !canTask || !targetId || checking || !checkOk }"
     @ok="submitRun"
   >
     <a-form layout="vertical" class="bz-form tl">
