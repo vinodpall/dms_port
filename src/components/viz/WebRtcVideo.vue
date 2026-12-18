@@ -4,6 +4,11 @@ import { onMounted, ref, watch } from 'vue'
 import { useWebRtc } from './webrtc'
 
 const props = withDefaults(defineProps<{ url: string; label?: string; hud?: boolean; fit?: 'contain' | 'cover' }>(), { label: '', hud: true, fit: 'cover' })
+const emit = defineEmits<{ aspect: [ratio: number] }>()
+function reportAspect() {
+  const el = video.value
+  if (el?.videoWidth && el.videoHeight) emit('aspect', el.videoWidth / el.videoHeight)
+}
 const box = ref<HTMLDivElement>()
 const video = ref<HTMLVideoElement>()
 const { status, error, retries, play, onFrame } = useWebRtc()
@@ -16,7 +21,7 @@ defineExpose({ full, reconnect: start })
 
 <template>
   <div ref="box" class="rtv">
-    <video ref="video" muted autoplay playsinline :style="{ objectFit: fit }" @playing="onFrame" />
+    <video ref="video" muted autoplay playsinline :style="{ objectFit: fit }" @loadedmetadata="reportAspect" @resize="reportAspect" @playing="onFrame" />
     <div v-if="hud && status === 'playing'" class="rtv-hud"><i />{{ label }}</div>
     <div v-if="status !== 'playing'" class="rtv-st">
       <template v-if="status === 'failed'">
