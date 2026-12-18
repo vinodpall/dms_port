@@ -5,20 +5,22 @@
  *  toggle → 开关 · select → 分段选择 · slider → 滑块 · joystick 不在此渲染（遥操作控制台）
  * 可用性统一由 ctrlState 计算（离线 / 故障 / 执行中 / 前置条件），不可用时提示原因
  */
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, shallowRef, watch } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import {
   LoadingOutlined, CoffeeOutlined, ClearOutlined, SmileOutlined, SoundOutlined, UserAddOutlined, CompassOutlined, ReadOutlined,
-  CameraOutlined, PlayCircleOutlined, UndoOutlined, HistoryOutlined, StopOutlined, AppstoreOutlined, ThunderboltOutlined,
+  AimOutlined, RightOutlined, ControlOutlined, CameraOutlined, PlayCircleOutlined, UndoOutlined, HistoryOutlined, StopOutlined, AppstoreOutlined, ThunderboltOutlined,
 } from '@ant-design/icons-vue'
 import { GROUP_META, capMeta, type ControlDef, type ControlGroup, type Descriptor } from '@/plugins/types'
+import ControlDialog from './ControlDialog.vue'
+import { isPtz, opensDialog } from './controlFields'
 import { busyOf, ctrlState, execute, stateOf } from '@/plugins/runtime'
 
 const props = withDefaults(defineProps<{
   deviceId: string; desc: Descriptor; groups?: ControlGroup[]; exclude?: ControlGroup[]
   scope?: 'device' | 'biz'; variant?: 'panel' | 'cards' | 'compact'; cols?: number; headers?: boolean; richBtn?: boolean
 }>(), { groups: undefined, exclude: () => [], scope: 'device', variant: 'panel', cols: 3, headers: true, richBtn: false })
-const emit = defineEmits<{ done: [string] }>()
+const emit = defineEmits<{ done: [string]; dialogChange: [boolean] }>()
 
 const ICONS: Record<string, any> = { coffee: CoffeeOutlined, wash: ClearOutlined, action: SmileOutlined, voice: SoundOutlined, greet: UserAddOutlined, guide: CompassOutlined, explain: ReadOutlined, photo: CameraOutlined, play: PlayCircleOutlined, undo: UndoOutlined, review: HistoryOutlined, stop: StopOutlined, arrange: AppstoreOutlined }
 /** 设备管理不展示业务类控件（导航/任务开关归业务管理） */
@@ -42,12 +44,11 @@ const val = (c: ControlDef) => {
   if (st.value?.controlValues && k in st.value.controlValues) return st.value.controlValues[k]
   return st.value?.values?.[k]
 }
-const RICH_COLORS = ['#2ED3E6', '#45E3A8', '#FFC15C', '#A78BFA', '#60A5FA', '#F472B6', '#FF7A7A', '#4ADE80']
-const btnColor = (s: { items: ControlDef[] }, c: ControlDef) => {
-  const btns = s.items.filter((x) => x.kind === 'button')
-  const idx = btns.indexOf(c)
-  return RICH_COLORS[idx % RICH_COLORS.length]
-}
+const iconOf = (c: ControlDef) => isPtz(c) ? AimOutlined
+  : ICONS[c.icon ?? ''] ?? (opensDialog(c) ? ControlOutlined : ThunderboltOutlined)
+const dialog = shallowRef<ControlDef>()
+watch(dialog, c => emit('dialogChange', !!c))
+watch([() => props.deviceId, () => props.desc], () => { dialog.value = undefined })
 
 /* ---- 执行 ---- */
 function run(c: ControlDef, p?: Record<string, any>) {
@@ -65,7 +66,7 @@ function run(c: ControlDef, p?: Record<string, any>) {
 }
 function click(c: ControlDef) {
   if (!cs(c).enabled) return
-  if (c.params?.length) return openForm(c)
+  if (opensDialog(c)) { dialog.value = c; return }
   run(c)
 }
 function toggle(c: ControlDef) {
@@ -74,15 +75,6 @@ function toggle(c: ControlDef) {
 const slide = reactive<Record<string, number>>({})
 const pick = (c: ControlDef, v: any) => { if (v !== val(c)) run(c, { value: v }) }
 
-/* ---- 参数表单（按 params 自动生成） ---- */
-const form = reactive<{ open: boolean; c: ControlDef | null; v: Record<string, any>; err: string }>({ open: false, c: null, v: {}, err: '' })
-function openForm(c: ControlDef) { form.c = c; form.err = ''; form.v = Object.fromEntries((c.params ?? []).map((p) => [p.key, p.default ?? (p.type === 'enum' ? Object.keys(p.options ?? {})[0] : p.type === 'number' ? p.min ?? 0 : p.type === 'boolean' ? false : '')])); form.open = true }
-const submitting = ref(false)
-function submit() {
-  const c = form.c!; const miss = c.params!.find((p) => p.required && (form.v[p.key] == null || form.v[p.key] === ''))
-  if (miss) { form.err = `请填写${miss.label}`; return }
-  form.open = false; run(c, { ...form.v })
-}
 const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g === 'flight' ? 'teleop' : g).color
 </script>
 
@@ -94,66 +86,56 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
       <div class="cp-items" :style="{ '--cols': cols }">
         <template v-for="c in s.items" :key="c.key">
           <!-- 按钮 -->
-          <a-tooltip v-if="['button', 'form'].includes(c.kind)" :title="cs(c).enabled ? c.desc : cs(c).reason">
-            <button v-if="variant === 'cards'" type="button" class="cp-card" :class="{ danger: c.danger, busy: running(c) }" :disabled="!cs(c).enabled" @click="click(c)">
-              <span class="ic"><LoadingOutlined v-if="running(c)" /><component :is="ICONS[c.icon ?? ''] ?? ThunderboltOutlined" v-else /></span>
+          <a-tooltip v-if="c.kind === 'button' || opensDialog(c)" :title="cs(c).enabled ? c.desc : cs(c).reason">
+            <button v-if="variant === 'cards'" type="button" class="cp-card" :aria-haspopup="opensDialog(c) ? 'dialog' : undefined" :class="{ danger: c.danger, busy: running(c) }" :disabled="!cs(c).enabled" @click="click(c)">
+              <span class="ic"><LoadingOutlined v-if="running(c)" /><component :is="iconOf(c)" v-else /></span>
               <b>{{ c.label }}</b>
-              <small>{{ running(c) ? '执行中…' : !cs(c).enabled ? cs(c).reason : c.desc ?? (c.params?.length ? `可设置 ${c.params.map((p) => p.label).join('、')}` : '点击执行') }}</small>
+              <small>{{ running(c) ? '执行中…' : !cs(c).enabled ? cs(c).reason : c.desc || (opensDialog(c) ? '打开控制面板' : '点击执行') }}</small>
             </button>
-            <button v-else type="button" class="cp-btn" :class="{ danger: c.danger, busy: running(c), stop: c.group === 'safety', emergency: c.key === 'estop', rich: richBtn }" :style="richBtn ? { '--ac': btnColor(s, c) } : {}" :disabled="!cs(c).enabled" @click="click(c)">
+            <button v-else type="button" class="cp-btn"
+              :class="{ danger: c.danger, busy: running(c), stop: c.group === 'safety', emergency: c.key === 'estop', rich: richBtn, launcher: opensDialog(c) }"
+              :disabled="!cs(c).enabled" :aria-haspopup="opensDialog(c) ? 'dialog' : undefined" @click="click(c)">
               <LoadingOutlined v-if="running(c)" />
-              <template v-else-if="richBtn">
-                <span class="rb-ic"><component :is="ICONS[c.icon ?? ''] ?? ThunderboltOutlined" /></span>
-                <span class="rb-txt"><b>{{ c.label }}</b><small v-if="c.desc">{{ c.desc }}</small></span>
-              </template>
-              <template v-else>{{ c.label }}<em v-if="c.params?.length">…</em></template>
+              <span v-else-if="richBtn || opensDialog(c)" class="rb-ic"><component :is="iconOf(c)" /></span>
+              <span class="rb-txt">
+                <b>{{ c.label }}</b>
+                <small v-if="richBtn && c.desc">{{ c.desc }}</small>
+              </span>
+              <RightOutlined v-if="opensDialog(c) && !running(c)" class="cp-open" />
             </button>
           </a-tooltip>
           <!-- 开关 -->
           <a-tooltip v-else-if="c.kind === 'toggle'" :title="cs(c).enabled ? c.desc : cs(c).reason">
             <div class="cp-tg" :class="{ on: !!val(c), dis: !cs(c).enabled }" @click="cs(c).enabled && toggle(c)">
-              <span>{{ c.label }}</span><small>{{ val(c) ? c.onLabel ?? '已开启' : c.offLabel ?? '已关闭' }}</small>
-              <a-switch size="small" :checked="!!val(c)" :disabled="!cs(c).enabled" :loading="running(c)" @click.stop="toggle(c)" />
+              <span>{{ c.label }}</span><small>{{ running(c) ? '执行中' : val(c) == null ? '未上报' : val(c) ? c.onLabel ?? '已开启' : c.offLabel ?? '已关闭' }}</small>
+              <span class="cp-switch" @click.stop>
+                <a-switch size="small" :aria-label="c.label" :checked="!!val(c)" :disabled="!cs(c).enabled"
+                  :loading="running(c)" @change="(checked: boolean) => pick(c, checked)" />
+              </span>
             </div>
           </a-tooltip>
           <!-- 选择 -->
           <div v-else-if="c.kind === 'select'" class="cp-row" :class="{ dis: !cs(c).enabled }">
             <span>{{ c.label }}</span>
             <a-tooltip :title="cs(c).enabled ? '' : cs(c).reason">
-              <a-radio-group v-if="(c.options?.length ?? 0) <= 4" :value="val(c)" size="small" button-style="solid" :disabled="!cs(c).enabled" @change="(e: any) => pick(c, e.target.value)">
+              <a-radio-group v-if="c.options?.length && c.options.length <= 4 && c.options.every(o => o.label.length <= 6)" :value="val(c)" size="small" button-style="solid" :disabled="!cs(c).enabled" @change="(e: any) => pick(c, e.target.value)">
                 <a-radio-button v-for="o in c.options" :key="o.value" :value="o.value">{{ o.label }}</a-radio-button>
               </a-radio-group>
-              <a-select v-else :value="val(c)" size="small" style="width: 140px" :disabled="!cs(c).enabled" :options="c.options" @change="(v: any) => pick(c, v)" />
+              <a-select v-else :value="val(c)" size="small" style="width: min(100%, 180px)" placeholder="请选择" :disabled="!cs(c).enabled" :options="c.options" @change="(v: any) => pick(c, v)" />
             </a-tooltip>
           </div>
           <!-- 滑块 -->
           <div v-else-if="c.kind === 'slider'" class="cp-row sl" :class="{ dis: !cs(c).enabled }">
             <span>{{ c.label }}</span>
             <a-slider :value="slide[c.key] ?? val(c)" :min="c.min" :max="c.max" :step="c.step" :disabled="!cs(c).enabled" :tooltip-open="false" @change="(v: any) => (slide[c.key] = v)" @after-change="(v: any) => { delete slide[c.key]; pick(c, v) }" />
-            <b class="mono">{{ slide[c.key] ?? val(c) }}<em>{{ c.unit }}</em></b>
+            <b class="mono">{{ slide[c.key] ?? val(c) ?? '—' }}<em v-if="(slide[c.key] ?? val(c)) != null">{{ c.unit }}</em></b>
           </div>
         </template>
       </div>
     </section>
 
-    <a-modal v-model:open="form.open" :title="form.c ? `执行「${form.c.label}」` : ''" :width="440" ok-text="执行" cancel-text="取消" :ok-button-props="{ danger: form.c?.danger, loading: submitting }" @ok="submit">
-      <template v-if="form.c">
-        <a-alert v-if="form.c.confirm" type="warning" show-icon :message="form.c.confirm" style="margin-bottom: 14px" />
-        <p v-if="form.c.desc" class="muted" style="margin: 0 0 12px; font-size: 12.5px">{{ form.c.desc }}</p>
-        <a-form layout="vertical" class="cp-form">
-          <a-form-item v-for="p in form.c.params" :key="p.key" :label="p.label" :required="p.required">
-            <a-radio-group v-if="p.type === 'enum' && Object.keys(p.options ?? {}).length <= 4" v-model:value="form.v[p.key]" button-style="solid">
-              <a-radio-button v-for="(l, k) in p.options" :key="k" :value="k">{{ l }}</a-radio-button>
-            </a-radio-group>
-            <a-select v-else-if="p.type === 'enum'" v-model:value="form.v[p.key]" :options="Object.entries(p.options ?? {}).map(([value, label]) => ({ value, label }))" />
-            <div v-else-if="p.type === 'number'" class="cp-num"><a-slider v-model:value="form.v[p.key]" :min="p.min" :max="p.max" :step="p.step" /><a-input-number v-model:value="form.v[p.key]" :min="p.min" :max="p.max" :step="p.step" size="small" /><span class="muted">{{ p.unit }}</span></div>
-            <a-switch v-else-if="p.type === 'boolean'" v-model:checked="form.v[p.key]" />
-            <a-textarea v-else v-model:value="form.v[p.key]" :maxlength="p.maxLength" show-count :auto-size="{ minRows: 2, maxRows: 4 }" />
-          </a-form-item>
-        </a-form>
-        <div v-if="form.err" class="cp-err">{{ form.err }}</div>
-      </template>
-    </a-modal>
+    <ControlDialog v-if="dialog" :device-id="deviceId" :control="dialog"
+      @close="dialog = undefined" @done="emit('done', $event)" />
   </div>
 </template>
 
@@ -165,9 +147,18 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .cp-sec h5 i { width: 3px; height: 11px; border-radius: 2px; }
 .cp-sec h5 small { font-size: 11px; color: var(--faint); }
 .cp-items { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 8px; }
-.cp-items > .cp-tg, .cp-items > .cp-row { grid-column: 1 / -1; }
+.cp-items > .cp-tg, .cp-items > .cp-row, .panel .cp-btn.launcher { grid-column: 1 / -1; }
+.panel .cp-row { flex-wrap: wrap; min-width: 0; }
+.panel .cp-row > span { max-width: 100%; overflow-wrap: anywhere; }
+.panel .cp-row :deep(.ant-radio-group) { max-width: 100%; }
 .cp-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 34px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 500; color: #D6E8F3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; background: rgba(46,211,230,.08); border: 1px solid rgba(46,211,230,.28); border-radius: 8px; transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
-.cp-btn em { font-style: normal; color: var(--muted); }
+.rb-txt { min-width: 0; overflow-wrap: anywhere; }
+.rb-txt b { font-weight: inherit; }
+.cp-btn.launcher { justify-content: flex-start; gap: 10px; padding: 8px 12px; min-height: 42px; height: auto; text-align: left; white-space: normal; }
+.cp-btn.launcher .rb-ic { color: var(--accent-text); font-size: 17px; display: flex; }
+.cp-open { margin-left: auto; font-size: 11px; color: var(--muted); }
+.cp-btn:disabled .rb-ic, .cp-btn:disabled .cp-open { color: inherit; }
+.cp-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .cp-btn:hover:not(:disabled) { color: #fff; border-color: #2ED3E6; background: rgba(46,211,230,.16); }
 .cp-btn:disabled { color: rgba(182,202,220,.4); cursor: not-allowed; background: rgba(255,255,255,.03); border-color: rgba(140,175,220,.14); }
 .cp-btn.busy { color: #9FE6EF; border-color: rgba(46,211,230,.55); background: rgba(46,211,230,.14); }
@@ -188,11 +179,15 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .adaptive .cp-row :deep(.ant-radio-group) { display: flex; max-width: 100%; }
 .adaptive .cp-row :deep(.ant-radio-button-wrapper) { display: grid; place-items: center; min-width: 0; height: auto; min-height: 26px; line-height: 1.4; white-space: normal; text-align: center; padding: 3px 7px; }
 .adaptive .cp-row.sl :deep(.ant-slider) { flex-basis: 100px; }
-.adaptive .cp-tg :deep(.ant-switch) { flex-shrink: 0; }
-/* richBtn：两行彩色卡片按钮 */
-.cp-btn.rich { flex-direction: row; align-items: center; justify-content: flex-start; height: auto; min-height: 60px; padding: 10px 12px; gap: 10px; text-align: left; border-color: color-mix(in srgb, var(--ac, var(--cyan)) 35%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--ac, var(--cyan)) 8%, transparent), rgba(46,211,230,.02)); white-space: normal; }
-.cp-btn.rich:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ac, var(--cyan)) 60%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--ac, var(--cyan)) 16%, transparent), rgba(46,211,230,.06)); transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.3); }
-.cp-btn.rich .rb-ic { flex: none; width: 32px; height: 32px; display: grid; place-items: center; font-size: 15px; color: var(--ac, var(--cyan)); background: color-mix(in srgb, var(--ac, var(--cyan)) 15%, transparent); border-radius: 8px; }
+.cp-switch { display: flex; flex-shrink: 0; }
+/* 带参数的入口单独占行，与立即执行的按钮区分。 */
+.adaptive .cp-btn.launcher { flex-basis: 100%; min-height: 42px; }
+.adaptive .cp-tg { gap: 7px; }
+.adaptive .cp-tg small { flex: none; max-width: 42%; }
+/* 业务首页显示插件描述 */
+.cp-btn.rich { flex-direction: row; align-items: center; justify-content: flex-start; height: auto; min-height: 60px; padding: 10px 12px; gap: 10px; text-align: left; border-color: color-mix(in srgb, var(--cyan) 35%, transparent); background: rgba(46,211,230,.06); white-space: normal; }
+.cp-btn.rich:hover:not(:disabled) { border-color: color-mix(in srgb, var(--cyan) 60%, transparent); background: rgba(46,211,230,.12); }
+.cp-btn.rich .rb-ic { flex: none; width: 32px; height: 32px; display: grid; place-items: center; font-size: 15px; color: var(--cyan); background: color-mix(in srgb, var(--cyan) 15%, transparent); border-radius: 8px; }
 .cp-btn.rich .rb-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cp-btn.rich .rb-txt b { font-size: 13.5px; font-weight: 600; color: var(--title); display: block; }
 .cp-btn.rich .rb-txt small { font-size: 11.5px; color: var(--muted); line-height: 1.35; display: block; white-space: normal; }
@@ -222,7 +217,4 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .cp-card.busy { opacity: 1; border-color: rgba(46,211,230,.6); background: linear-gradient(160deg, rgba(46,211,230,.18), rgba(46,211,230,.04)); }
 .cp-card.busy .ic { color: #fff; background: rgba(46,211,230,.35); }
 .cp-card.danger .ic { color: #FF8A8A; background: rgba(255,122,122,.12); }
-.cp-form :deep(.ant-form-item) { margin-bottom: 14px; }
-.cp-num { display: flex; align-items: center; gap: 10px; } .cp-num :deep(.ant-slider) { flex: 1; }
-.cp-err { color: #FF7A7A; font-size: 12.5px; }
 </style>

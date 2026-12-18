@@ -12,7 +12,7 @@ import {
   BellOutlined,
 } from '@ant-design/icons-vue'
 import MapSlot from './MapSlot.vue'
-import { channelMessage, isTestPattern } from '@/api/video'
+import { channelMessage } from '@/api/video'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
 import LogList from '@/components/plugin/LogList.vue'
@@ -216,11 +216,10 @@ async function toggleNavQuick(modeLabel: string) {
 const cams = computed(() => (home.value?.video ?? []).map((v, i) => ({
   k: v.key || String(v.channel_id ?? i),
   t: v.label || v.name || '相机 ' + (i + 1),
-  testPattern: isTestPattern(v, curDevice.value?.plugin_id ?? desc.value.pluginId),
-  reason: channelMessage(v), url: v.whep_url, sub: v.whep_sub_url, codec: v.codec,
+  reason: channelMessage(v, curDevice.value?.plugin_id ?? desc.value.pluginId), url: v.whep_url, sub: v.whep_sub_url, codec: v.codec,
 })))
 const camBox: Record<string, HTMLDivElement | null> = {}
-const camRef = reactive<Record<string, InstanceType<typeof WebRtcVideo> | null>>({})
+const camRef: Record<string, InstanceType<typeof WebRtcVideo> | null> = {}
 const subStream = reactive<Record<string, boolean>>({})
 const toggleSub = (k: string) => {
   subStream[k] = !subStream[k]
@@ -252,18 +251,19 @@ const fullMap = () => {
     <div class="hm-col">
       <div v-if="cams.length" class="pp-panel hm-cam">
         <div class="pp-panel-h"><h3>实时视频</h3></div>
-        <div class="hm-vlist">
+        <div v-if="cams.every(c => c.reason)" class="hm-no-video">无视频流</div>
+        <div v-else class="hm-vlist">
           <div v-for="c in cams" :key="c.k" :ref="(el) => (camBox[c.k] = el as HTMLDivElement)" class="hm-box hm-vbox">
-            <WebRtcVideo v-if="!c.reason && c.url" :ref="(el) => (camRef[c.k] = el as any)" :test-pattern="c.testPattern" :url="subStream[c.k] && c.sub || c.url" :label="c.t" fit="contain" />
+            <WebRtcVideo v-if="!c.reason && c.url" :ref="(el) => (camRef[c.k] = el as any)" :url="subStream[c.k] && c.sub || c.url" :label="c.t" fit="contain" />
             <div v-else class="hm-empty">
               {{ c.t }} · {{ c.reason }}
             </div>
-            <div class="hm-vact">
+            <div v-if="!c.reason" class="hm-vact">
               <a-tooltip v-if="c.sub" :title="`切换到${subStream[c.k] ? '主码流' : '子码流'}`">
                 <button type="button" class="tx" :disabled="!on || !c.url" @click="toggleSub(c.k)">{{ subStream[c.k] ? '子' : '主' }}</button>
               </a-tooltip>
               <a-tooltip title="手动重连">
-                <button type="button" :disabled="!on || !c.url || camRef[c.k]?.preview" @click="camRef[c.k]?.reconnect()"><ReloadOutlined /></button>
+                <button type="button" :disabled="!on || !c.url" @click="camRef[c.k]?.reconnect()"><ReloadOutlined /></button>
               </a-tooltip>
               <a-tooltip :title="fs === c.k ? '退出全屏' : '全屏'">
                 <button type="button" @click="toggleFull(c.k)"><CompressOutlined v-if="fs === c.k" /><ExpandOutlined v-else /></button>
@@ -503,6 +503,7 @@ const fullMap = () => {
 .hm-col .r { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .hm-col .sub { margin-left: 8px; font-size: 12px; }
 .hm-grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.hm-no-video { display: grid; place-items: center; min-height: 120px; margin: 10px; background: #0c1728; border-radius: 7px; color: var(--faint); font-size: 13px; }
 .hm-cam { flex: none; display: flex; flex-direction: column; } .hm-vlist { max-height: 52vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 .hm-cam .hm-box { aspect-ratio: 16 / 9; flex: none; margin: 0; }
 .hm-cam .hm-box:fullscreen { aspect-ratio: auto; }

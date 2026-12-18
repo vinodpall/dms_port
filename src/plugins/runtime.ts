@@ -76,9 +76,12 @@ export function updateDeviceStatus(id: string, status: string) {
 }
 
 function normalizeParamDef(raw: any): ParamDef {
+  let optionValues: ParamDef['optionValues']
   let options: Record<string, string> | undefined
   if (Array.isArray(raw.options)) {
-    options = Object.fromEntries(raw.options.map((o: any) => [String(o.value ?? o), String(o.label ?? o.value ?? o)]))
+    const items = raw.options.filter((o: unknown) => o != null)
+    options = Object.fromEntries(items.map((o: any) => [String(o.value ?? o), String(o.label ?? o.value ?? o)]))
+    optionValues = Object.fromEntries(items.map((o: any) => [String(o.value ?? o), o.value ?? o]))
   } else if (raw.options && typeof raw.options === 'object') {
     options = raw.options as Record<string, string>
   }
@@ -93,6 +96,8 @@ function normalizeParamDef(raw: any): ParamDef {
     step: raw.step,
     unit: raw.unit,
     maxLength: raw.maxLength,
+    placeholder: raw.placeholder,
+    optionValues,
     required: raw.required,
   }
 }

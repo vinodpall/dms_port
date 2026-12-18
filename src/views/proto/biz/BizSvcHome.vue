@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { LoadingOutlined } from '@ant-design/icons-vue'
 import DeviceGlyph from '@/components/proto/DeviceGlyph.vue'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
-import { channelMessage, isTestPattern } from '@/api/video'
+import { channelMessage } from '@/api/video'
 import TelemetryGrid from '@/components/plugin/TelemetryGrid.vue'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
 import ChessBoard from '@/components/plugin/ChessBoard.vue'
@@ -50,8 +50,8 @@ const tab = ref<'cmd' | 'log'>('cmd')
             </div>
           </div>
           <div class="sh-screen">
-            <WebRtcVideo v-if="cams[cam]?.whep_url && !channelMessage(cams[cam])" :test-pattern="isTestPattern(cams[cam], curDevice?.plugin_id ?? desc.pluginId)" :url="cams[cam].whep_url!" :label="cams[cam].label" fit="contain" />
-            <div v-else class="sh-empty">{{ channelMessage(cams[cam]) }}</div>
+            <WebRtcVideo v-if="cams[cam]?.whep_url && !channelMessage(cams[cam], curDevice?.plugin_id ?? desc.pluginId)" :url="cams[cam].whep_url!" :label="cams[cam].label" fit="contain" />
+            <div v-else class="sh-empty">无视频流</div>
           </div>
         </div>
         <div v-if="chess" class="sh-chess">

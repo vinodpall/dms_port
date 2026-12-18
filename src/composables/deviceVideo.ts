@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { isTestPattern, videoApi, type VideoChannel } from '@/api/video'
+import { channelMessage, videoApi, type VideoChannel } from '@/api/video'
 import { wsClient } from '@/api/ws'
 import type { Descriptor } from '@/plugins/types'
 
@@ -11,7 +11,7 @@ export function useDeviceVideo(id: Ref<string>, desc: Ref<Descriptor>) {
   const sub = ref(false)
   const cams = computed(() => rows.value.map((c, i) => {
     const field = desc.value.video?.find(v => v.key === c.video_key)
-    return { ...c, testPattern: isTestPattern(c, desc.value.pluginId), label: field?.label || c.name || c.video_key || '相机 ' + (i + 1) }
+    return { ...c, reason: channelMessage(c, desc.value.pluginId), label: field?.label || c.name || c.video_key || '相机 ' + (i + 1) }
   }))
   const selected = computed(() => cams.value[cam.value])
   watch(cam, () => { sub.value = false })

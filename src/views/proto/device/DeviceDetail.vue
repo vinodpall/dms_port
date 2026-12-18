@@ -7,7 +7,6 @@ import DeviceGlyph from '@/components/proto/DeviceGlyph.vue'
 import LineChart from '@/components/proto/LineChart.vue'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
 import { useDeviceVideo } from '@/composables/deviceVideo'
-import { channelMessage } from '@/api/video'
 import { useSession } from '@/stores/session'
 import CapTags from '@/components/plugin/CapTags.vue'
 import type { TelemetryField } from '@/plugins/types'
@@ -42,6 +41,7 @@ const has = (c: string) => desc.value.capabilities.includes(c as never)
 const { cams, selected, cam, sub, loading: videoLoading, error: videoError } = useDeviceVideo(computed(() => props.id), desc)
 const showCam = computed(() => has('video') || !!cams.value.length || !!desc.value.video?.length)
 const chess = computed(() => has('custom:chess'))
+const noStream = computed(() => showCam.value && !cams.value.some(c => !c.reason))
 const hasVisual = computed(() => showCam.value || chess.value)
 const canEdit = computed(() => session.can('robots:operate'))
 const showStick = computed(() => session.can('robots:control') && desc.value.controls.some(c => c.kind === 'joystick'))
@@ -68,7 +68,7 @@ const icons: Record<string, unknown> = {
 const cell = (f: TelemetryField) => fmtField(f, on.value ? rt.value?.values[f.key] : undefined)
 const lastUpdate = computed(() => rt.value?.ts ? new Date(rt.value.ts).toLocaleTimeString('zh-CN', { hour12: false }) : '')
 const stateLabels: Record<string, string> = { idle: '空闲', running: '运行中', charging: '充电中', fault: '故障' }
-const liveView = computed(() => selected.value && !channelMessage(selected.value)
+const liveView = computed(() => selected.value && !selected.value.reason
   ? (sub.value && selected.value.whep_sub_url || selected.value.whep_url) : null)
 
 /* ── 历史遥测曲线 ── */
@@ -239,27 +239,27 @@ function del() {
       <a-skeleton v-else-if="loading" active :paragraph="{ rows: 8 }" />
       <template v-else>
         <a-alert v-for="fault in rt?.faults" :key="fault.code" class="dd-fault" type="warning" show-icon :message="fault.message" />
-        <div class="dd-grid" :class="{ solo: !hasVisual }">
+        <div class="dd-grid" :class="{ solo: !hasVisual, vacant: noStream && hasControls }">
           <section v-if="showCam" class="pp-panel dd-media">
             <div class="pp-panel-h">
               <h3>实时画面</h3>
               <div class="r">
                 <a-select v-if="cams.length" v-model:value="cam" size="small" class="dd-select"
                   :options="cams.map((c,i) => ({ value: i, label: c.label }))" />
-                <a-button v-if="selected?.whep_sub_url" size="small" @click="sub = !sub">{{ sub ? '子码流' : '主码流' }}</a-button>
-                <a-button type="text" size="small" :disabled="!liveView || video?.preview" title="重新连接" @click="video?.reconnect()"><ReloadOutlined /></a-button>
-                <a-button type="text" size="small" :disabled="!liveView" title="全屏" @click="video?.full()"><ExpandOutlined /></a-button>
+                <a-button v-if="liveView && selected?.whep_sub_url" size="small" @click="sub = !sub">{{ sub ? '子码流' : '主码流' }}</a-button>
+                <a-button type="text" size="small" v-if="liveView" title="重新连接" @click="video?.reconnect()"><ReloadOutlined /></a-button>
+                <a-button type="text" size="small" v-if="liveView" title="全屏" @click="video?.full()"><ExpandOutlined /></a-button>
               </div>
             </div>
             <div class="dd-cam">
-              <WebRtcVideo v-if="liveView" ref="video" :hud="false" :test-pattern="selected.testPattern" :url="liveView" :label="selected.label" fit="contain" />
-              <div v-else class="dd-empty"><VideoCameraOutlined />{{ videoLoading ? '正在获取通道' : videoError || channelMessage(selected) }}</div>
-              <small v-if="selected?.codec === 'H265'" class="dd-codec">H.265 · 当前浏览器可能不支持播放</small>
+              <WebRtcVideo v-if="liveView" ref="video" :hud="false" :url="liveView" :label="selected.label" fit="contain" />
+              <div v-else class="dd-empty" :title="videoError"><VideoCameraOutlined />{{ videoLoading ? '正在获取通道' : '无视频流' }}</div>
+              <small v-if="liveView && selected?.codec === 'H265'" class="dd-codec">H.265 · 当前浏览器可能不支持播放</small>
             </div>
           </section>
           <section v-else-if="chess" class="pp-panel dd-chess"><ChessBoard :state="rt" :size="280" /></section>
           <div class="dd-console">
-            <section class="pp-panel">
+            <section class="pp-panel dd-overview">
               <div class="pp-panel-h"><h3>运行概况</h3>
                 <span class="r muted">{{ on ? stateLabels[rt?.status || ''] || '' : '最后在线 ' + d.lastSeen }}
                   <template v-if="on && lastUpdate"> · {{ lastUpdate }} 更新</template>
@@ -429,11 +429,12 @@ function del() {
 .dd-codec { position: absolute; left: 12px; bottom: 10px; }
 .dd-empty { height: 100%; min-height: 90px; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--muted); }
 .dd-empty :deep(.anticon) { font-size: 30px; color: var(--faint); }
-.dd-console { gap: 14px; container: console / inline-size; }
+.dd-console { gap: 14px; }
+.dd-overview { container: overview / inline-size; min-width: 0; }
 .dd-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr)); row-gap: 12px; padding: 14px 0; }
 .dd-kpis > div { padding: 0 14px; min-width: 0; overflow-wrap: anywhere; }
 .dd-kpis > div + div { border-left: 1px solid var(--line); }
-@container console (width < 446px) {
+@container overview (width < 446px) {
   .dd-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dd-kpis > div:nth-child(odd) { border-left: 0; }
 }
@@ -463,6 +464,15 @@ function del() {
 .dd-plug-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .dd-desc { margin-top: 4px; }
 
+/* 全部通道无流时缩小占位区，切换有流设备的相机时保持布局稳定。 */
+.vacant .dd-cam { aspect-ratio: auto; min-height: 104px; }
+@container detail (width >= 820px) {
+  .vacant { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 14px 16px; }
+  .vacant .dd-console { display: contents; }
+  .vacant .dd-overview { grid-area: 1 / 1; }
+  .vacant .dd-media { grid-area: 2 / 1; }
+  .vacant .dd-controls { grid-area: 1 / 2 / 3; }
+}
 @container detail (width < 820px) {
   .dd-grid { grid-template-columns: minmax(0, 1fr); }
   .dd-cam { flex: none; max-height: 35vh; }

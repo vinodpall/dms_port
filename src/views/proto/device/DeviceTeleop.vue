@@ -5,7 +5,6 @@ import { Modal, message } from 'ant-design-vue'
 import { ArrowLeftOutlined } from '@ant-design/icons-vue'
 import WebRtcVideo from '@/components/viz/WebRtcVideo.vue'
 import { useDeviceVideo } from '@/composables/deviceVideo'
-import { channelMessage } from '@/api/video'
 import { useSession } from '@/stores/session'
 import { TYPE_META, type Device } from '@/models/device'
 import ControlPanel from '@/components/plugin/ControlPanel.vue'
@@ -102,7 +101,7 @@ const onKey = (e: KeyboardEvent, on: boolean) => {
     if (!keys.size) sendZero()
     return
   }
-  if ((e.target as HTMLElement)?.closest('input, textarea')) return
+  if ((e.target as HTMLElement)?.closest('input, textarea, .ant-modal, .ant-select-dropdown')) return
   const k = e.key.toLowerCase()
   if (k === ' ' && on) { e.preventDefault(); estop(); return }
   if (exiting || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
@@ -209,8 +208,8 @@ const exit = () => {
 
     <div class="to-body" :class="{ solo: !ctlN }">
       <main class="to-view">
-        <WebRtcVideo v-if="selected?.whep_url && !channelMessage(selected)" :test-pattern="selected.testPattern" :label="selected.label" :url="selected.whep_url" fit="contain" :hud="false" />
-        <div v-else class="to-empty">{{ channelMessage(selected) }}</div>
+        <WebRtcVideo v-if="selected?.whep_url && !selected.reason" :label="selected.label" :url="selected.whep_url" fit="contain" :hud="false" />
+        <div v-else class="to-empty">无视频流</div>
         <div v-if="cams.length > 1" class="to-cams"><button v-for="(c, i) in cams" :key="c.label" type="button" :class="{ on: cam === i }" @click="cam = i">{{ c.label }}</button></div>
         <div v-if="hud.length" class="to-st mono"><span v-for="h in hud" :key="h.f.key"><small>{{ h.f.label }}</small><b :class="{ low: h.warn }">{{ h.text }}<em>{{ h.unit ?? '' }}</em></b></span></div>
         <div v-if="joy" class="to-hud mono"><b>{{ speed.toFixed(1) }}</b><em>m/s</em><template v-if="rt?.values.alt != null && d.type === 'uav'"><b class="s">{{ Number(rt.values.alt).toFixed(1) }}</b><em>m 高度</em></template></div>
@@ -232,7 +231,7 @@ const exit = () => {
       <aside v-if="ctlN" class="to-side">
         <section class="to-card to-card--ctl">
           <h4><i />设备控制<small>{{ ctlN }} 项</small></h4>
-          <div class="to-cp"><ControlPanel :device-id="d.id" :desc="desc" :exclude="['safety']" variant="panel" :cols="2" /></div>
+          <div class="to-cp"><ControlPanel @dialog-change="(open) => { if (open) resetInput() }" :device-id="d.id" :desc="desc" :exclude="['safety']" variant="panel" :cols="2" /></div>
         </section>
         <section class="to-card to-card--log">
           <h4><i class="log" />运行日志</h4>
@@ -254,7 +253,6 @@ const exit = () => {
 .to-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; } .to-body.solo { grid-template-columns: 1fr; }
 .to-empty { display: grid; height: 100%; place-items: center; color: var(--muted); }
 .to-view { position: relative; overflow: hidden; background: #000; }
-.to-view :deep(.rtv-preview-label), .to-view :deep(.rtv-stop) { top: 58px; bottom: auto; left: 16px; }
 .to-view > :deep(svg) { width: 100%; height: 100%; display: block; }
 .glass { background: rgba(6,14,26,.55); border: 1px solid rgba(46,211,230,.22); border-radius: 12px; backdrop-filter: blur(6px); }
 .to-cams { position: absolute; left: 16px; top: 16px; display: flex; gap: 6px; }

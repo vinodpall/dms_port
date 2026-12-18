@@ -44,6 +44,8 @@ export interface ParamDef {
   default?: string | number | boolean
   min?: number; max?: number; step?: number; unit?: string
   maxLength?: number
+  placeholder?: string
+  optionValues?: Record<string, string | number | boolean>
   required?: boolean
 }
 
