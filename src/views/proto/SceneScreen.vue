@@ -233,10 +233,6 @@ function planOf(s: { id: number; name: string }): PlanItem[] {
   return [{ k: 'zone', x: 8, y: 8, w: 144, h: 84, t: s.name }]
 }
 
-const CAMS = computed(() =>
-  scenes.value.slice(0, 4).map((s, i) => ({ s, n: `CAM-${pad(i + 1)}` }))
-)
-
 const BOOK = computed(() => {
   const curT = nowHHMM.value
   return activeTodayBookings.value.slice(0, 7).map((b) => {
@@ -297,7 +293,7 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
             <div v-for="(s, idx) in siteItems" :key="s.id" class="ss-tag" :class="{ on: inUseMap[s.id], [s.status]: true }" :style="{ left: (siteOf(s, idx)[0] / 1.6) + '%', top: (siteOf(s, idx)[1] / 0.9) + '%', '--c': typeColor(s.type) }">
               <b>{{ s.name }}</b><span>{{ inUseMap[s.id] ?? `${statusMeta(s.status).t} · ${s.device_online}/${s.device_total}台` }}</span>
             </div>
-            <div class="ss-map-hd"><span>训练场总平面图</span><em>LIVE</em></div>
+            <div class="ss-map-hd">训练场总平面图</div>
             <div class="ss-map-lg"><span><i style="background:#45E3A8" />使用中</span><span><i style="background:#2ED3E6" />空闲</span><span><i style="background:#FFC15C" />维护中</span><span><i style="background:#8EA6BE" />规划中</span></div>
             <i class="ss-c tl" /><i class="ss-c tr" /><i class="ss-c bl" /><i class="ss-c br" />
           </div>
@@ -316,13 +312,8 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
             <div v-else style="color:#8EA6BE;text-align:center;padding:40px 0">暂无场地事件</div>
           </div>
           <div class="ss-panel">
-            <h3>视频监控 <small>{{ CAMS.length }} 路</small></h3>
-            <div class="ss-cams">
-              <div v-for="c in CAMS" :key="c.n" class="ss-cam">
-                <div class="view"><ScenePlan :items="planOf(c.s)" :labels="false" /></div>
-                <span class="rec">● REC</span><span class="cn">{{ c.n }} · {{ c.s.name }}</span>
-              </div>
-            </div>
+            <h3>视频监控</h3>
+            <div class="ss-no-video">无视频流</div>
           </div>
           <div class="ss-panel grow">
             <h3>今日预约排程 <small>{{ activeTodayBookings.length }} 场</small></h3>
@@ -377,7 +368,6 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
 .ss-tag.on { box-shadow: 0 0 16px rgba(77,232,176,.35); } .ss-tag.on span { color: #45E3A8; }
 .ss-tag.maint span { color: #FFC15C; } .ss-tag.planning { opacity: .75; }
 .ss-map-hd { position: absolute; right: 0; top: 0; display: flex; gap: 10px; align-items: center; padding: 8px 18px; font-size: 16px; letter-spacing: 2px; background: linear-gradient(270deg, rgba(13,30,52,.92), transparent); }
-.ss-map-hd em { font: 600 11px var(--mono); font-style: normal; color: #FF7A7A; padding: 1px 6px; border: 1px solid #FF7A7A; animation: ss-blink 1.6s steps(2) infinite; }
 .ss-map-lg { position: absolute; right: 16px; bottom: 12px; display: flex; gap: 16px; padding: 6px 12px; font-size: 13px; color: #B9D4E0; background: rgba(13,30,52,.82); border: 1px solid rgba(46,211,230,.2); }
 .ss-map-lg i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 4px; vertical-align: -1px; }
 .ss-c { position: absolute; width: 26px; height: 26px; border: 3px solid var(--c1); pointer-events: none; }
@@ -394,14 +384,8 @@ const ST = { done: { t: '已结束', c: '#8EA6BE' }, run: { t: '进行中', c: '
 .ss-alerts li.bad span { color: #FFB0B0; }
 .ss-al-move, .ss-al-enter-active, .ss-al-leave-active { transition: all .5s ease; }
 .ss-al-enter-from { opacity: 0; transform: translateY(-10px); } .ss-al-leave-to { opacity: 0; } .ss-al-leave-active { position: absolute; }
-.ss-cams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.ss-cam { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: #0C1728; border: 1px solid rgba(46,211,230,.25); perspective: 300px; }
-.ss-cam .view { position: absolute; left: -12%; right: -12%; top: 4%; bottom: -30%; transform: rotateX(48deg) rotateZ(-8deg); transform-origin: 50% 40%; filter: brightness(1.1) contrast(1.1); }
-.ss-cam::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px), radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.55)); pointer-events: none; }
-.ss-cam .rec { position: absolute; z-index: 1; right: 6px; top: 4px; font: 600 10px var(--mono); color: #FF7A7A; animation: ss-blink 1.6s steps(2) infinite; }
-.ss-cam .cn { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: 3px 8px; font-size: 12px; background: linear-gradient(0deg, rgba(11,21,37,.95), transparent); }
+.ss-no-video { display: grid; place-items: center; min-height: 120px; color: #A8BFD4; background: #142640; }
 .ss-book { display: grid; grid-template-columns: 104px 1fr 70px 58px; align-items: center; gap: 8px; height: 33px; font-size: 13px; color: #B6CADC; border-bottom: 1px dashed rgba(46,211,230,.12); }
 .ss-book b { color: #fff; font-weight: 500; } .ss-book.done { opacity: .55; }
 .ss-book em { font-style: normal; font-size: 12px; text-align: center; border: 1px solid; border-radius: 4px; line-height: 20px; }
-@keyframes ss-blink { 50% { opacity: .25; } }
 </style>

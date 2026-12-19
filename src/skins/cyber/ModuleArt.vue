@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ModuleKey } from '@/constants'
-defineProps<{ kind: ModuleKey }>()
+defineProps<{ kind: ModuleKey | 'system' }>()
 </script>
 
 <template>
@@ -68,6 +68,25 @@ defineProps<{ kind: ModuleKey }>()
         <path d="m142 72 19-11 19 11-19 11Z" fill="#90faff"/>
         <path d="m142 72 19 11v22l-19-11Z" fill="#11bdcf"/>
         <path d="m180 72-19 11v22l19-11Z" fill="#0a819e"/>
+      </g>
+      <g v-else-if="kind === 'system'">
+        <path d="M45 120v10c0 29 110 29 110 0v-10" fill="var(--edge)"/>
+        <ellipse cx="100" cy="120" rx="55" ry="21" fill="var(--metal)"/>
+        <ellipse cx="100" cy="120" rx="44" ry="15" fill="#2879a4" stroke="#60ecfa" stroke-width="2"/>
+        <g transform="translate(94 81) skewY(-15) scale(.86 1)">
+          <defs>
+            <g id="system-gear">
+              <rect v-for="i in 4" :key="i" :transform="'rotate('+i*45+')'" x="-10" y="-53" width="20" height="106" rx="3"/>
+              <circle r="43"/>
+            </g>
+          </defs>
+          <use href="#system-gear" x="13" y="7" fill="#2a6598"/>
+          <use href="#system-gear" x="7" y="4" fill="#3d86af"/>
+          <use href="#system-gear" fill="var(--metal)"/>
+          <circle r="29" fill="var(--edge)" stroke="#b1e6fc" stroke-width="2"/>
+          <circle r="20" fill="#0b526e" stroke="#2ed3e6" stroke-width="6"/>
+          <circle r="11" fill="#57ddeb"/>
+        </g>
       </g>
       <g v-else>
         <path d="M34 119v7l66 37 66-37v-7" fill="var(--edge)"/>

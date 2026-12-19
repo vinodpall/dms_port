@@ -17,7 +17,7 @@ const MENU = [
   { key: 'setting', label: '系统设置', icon: SettingOutlined, group: '安全与审计' },
   { key: 'audit', label: '审计日志', icon: FileTextOutlined, group: '安全与审计' },
 ]
-const tab = ref('user')
+const tab = ref('setting')
 const roleId = ref<number | null>(null)
 const toPerm = (id: number) => { roleId.value = id; tab.value = 'perm' }
 </script>

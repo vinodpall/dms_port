@@ -1028,7 +1028,7 @@ onBeforeUnmount(() => {
                   <a-badge :status="statusMeta(cur.status).b" :text="statusMeta(cur.status).t" />
                   <a-tag v-for="t in (cur.tags ?? [])" :key="t" style="font-size:11px">{{ t }}</a-tag>
                 </div>
-                <p class="muted" style="margin:8px 0 0;font-size:13px">{{ cur.description || '暂无场景描述' }}</p>
+                <p v-if="cur.description" class="muted" style="margin:8px 0 0;font-size:13px">{{ cur.description }}</p>
               </div>
               <div class="sc-hd-meta">
                 <div><small>面积</small><b>{{ cur.area ?? 0 }} m²</b></div>
@@ -1472,23 +1472,8 @@ onBeforeUnmount(() => {
     </a-modal>
 
     <!-- 弹窗：监控视频 -->
-    <a-modal v-model:open="cameraOpen" :title="`${cur?.name ?? ''} — 监控视频`" width="760px" :footer="null">
-      <div class="cam-wrap">
-        <div class="cam-tip"><VideoCameraOutlined /> 当前场景暂未接入实时监控流，以下为监控通道示意</div>
-        <div class="cam-grid">
-          <div v-for="i in 4" :key="i" class="cam-cell">
-            <div class="cam-placeholder">
-              <VideoCameraOutlined style="font-size:28px;opacity:.35" />
-              <span>通道 {{ i }} · {{ cur?.name }}</span>
-              <small class="mono muted">无信号 / 未接入</small>
-            </div>
-            <div class="cam-label">CAM-{{ String(i).padStart(2,'0') }} &nbsp;·&nbsp; {{ ['正门入口','内部全景','充电区','出口通道'][i-1] }}</div>
-          </div>
-        </div>
-        <div class="cam-footer">
-          <a-tag color="orange">接入真实监控后此处将显示实时视频流</a-tag>
-        </div>
-      </div>
+    <a-modal v-model:open="cameraOpen" :title="`${cur?.name ?? ''} — 监控视频`" :footer="null">
+      <div class="cam-placeholder"><VideoCameraOutlined />无视频流</div>
     </a-modal>
 
     <!-- 弹窗：设施编辑 -->
@@ -1797,13 +1782,8 @@ onBeforeUnmount(() => {
 .bk-day-actions a.d { color: var(--crit); }
 
 /* 监控视频弹窗 */
-.cam-wrap { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; }
-.cam-tip { font-size: 12px; color: var(--muted, #8899aa); display: flex; align-items: center; gap: 6px; }
-.cam-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.cam-cell { display: flex; flex-direction: column; gap: 4px; }
-.cam-placeholder { height: 150px; background: rgba(0,0,0,.35); border: 1px solid rgba(46,211,230,.15); border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted, #8899aa); font-size: 12px; }
-.cam-label { font-size: 11px; color: var(--muted, #8899aa); padding: 0 2px; font-family: var(--mono, monospace); }
-.cam-footer { display: flex; justify-content: center; padding-top: 4px; }
+.cam-placeholder { min-height: 150px; display: grid; place-content: center; justify-items: center; gap: 10px; border-radius: 6px; background: var(--surface-2); color: var(--muted); }
+.cam-placeholder .anticon { color: var(--faint); font-size: 28px; }
 .ov-title { font-size: 22px; font-weight: 600; margin: 0; }
 @media (max-width: 1160px) {
   .ov-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
