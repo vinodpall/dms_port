@@ -76,7 +76,7 @@ watch(current, (p) => { document.title = PAGE_META[p].title + ' · 数据采集'
 </script>
 
 <template>
-  <ModuleShell v-model:active="active" class="cl" title="数据采集" en="Data Collection" :menu="menu" flush no-bell>
+  <ModuleShell v-model:active="active" class="cl" title="数据采集" en="Data Collection" :menu="menu" flush no-bell custom-search>
     <template #extra>
       <button type="button" class="search-btn cl-search" aria-label="打开全局搜索" @click="ui.paletteOpen = true">
         <AppIcon name="search" /><span>搜索页面、任务、数据集</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>

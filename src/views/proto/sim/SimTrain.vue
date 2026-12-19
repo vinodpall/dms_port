@@ -12,7 +12,7 @@ const { size: pageSize } = useFitRows(host, 60)
 const kw = ref(''); const fw = ref<string>(); const st = ref<string>()
 const ST: Record<string, { b: 'processing' | 'success' | 'default' | 'warning'; t: string }> = { running: { b: 'processing', t: '训练中' }, done: { b: 'success', t: '已完成' }, queued: { b: 'default', t: '排队中' }, stopped: { b: 'warning', t: '已停止' } }
 const rows = computed(() => sim.trains.filter((t) => (!fw.value || t.fw === fw.value) && (!st.value || t.status === st.value) && (!kw.value || t.name.includes(kw.value))))
-const columns = [{ title: '任务', key: 'name', width: '22%' }, { title: '场景 / 行走任务', key: 'scene', width: '17%' }, { title: '机器人', dataIndex: 'robot', width: '10%' }, { title: '框架', key: 'fw', width: '12%' }, { title: '并行环境', key: 'envs', width: '8%' }, { title: '迭代进度', key: 'it', width: '13%' }, { title: '状态', key: 'st', width: '8%' }, { title: '操作', key: 'op', align: 'right' as const }]
+const columns = [{ title: '任务', key: 'name', width: '21%' }, { title: '场景 / 行走任务', key: 'scene', width: '14%' }, { title: '机器人', dataIndex: 'robot', width: '10%' }, { title: '框架', key: 'fw', width: '14%' }, { title: '并行环境', key: 'envs', width: '8%' }, { title: '迭代进度', key: 'it', width: '12%' }, { title: '状态', key: 'st', width: '10%' }, { title: '操作', key: 'op', align: 'right' as const }]
 const stat = computed(() => ({ run: sim.trains.filter((t) => t.status === 'running').length, done: sim.trains.filter((t) => t.status === 'done').length, q: sim.trains.filter((t) => t.status === 'queued').length }))
 
 const open = ref(false)
@@ -29,7 +29,7 @@ const del = (t: Train) => Modal.confirm({ title: `删除训练任务「${t.name}
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>训练任务</h2><p>基于 Isaac Lab 创建强化学习训练，支持 RSL-RL / rl_games / SKRL / Stable-Baselines3 四种框架</p></div>
+    <h2>训练任务</h2>
     <div class="r" style="margin-left:auto"><a-button type="primary" @click="add"><PlusOutlined />新建训练任务</a-button></div>
   </div>
   <section ref="host" class="pp-panel">
@@ -39,13 +39,13 @@ const del = (t: Train) => Modal.confirm({ title: `删除训练任务「${t.name}
       <a-select v-model:value="st" allow-clear placeholder="状态" style="width: 110px" :options="Object.entries(ST).map(([v, x]) => ({ value: v, label: x.t }))" />
       <span class="sum">训练中<b>{{ stat.run }}</b>· 已完成<b>{{ stat.done }}</b>· 排队<b>{{ stat.q }}</b></span>
     </div>
-    <a-table :data-source="rows" :columns="columns" row-key="id" size="middle" class="pp-table" :pagination="{ pageSize, showSizeChanger: false, size: 'small' }">
+    <a-table :data-source="rows" :columns="columns" row-key="id" size="middle" class="pp-table" table-layout="fixed" :scroll="{ x: 980 }" :pagination="{ pageSize, showSizeChanger: false, size: 'small' }">
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'name'"><div class="pp-cell"><b>{{ record.name }}</b><small class="mono">{{ taskId(record as Train) }}</small></div></template>
+        <template v-if="column.key === 'name'"><div class="pp-cell"><b>{{ record.name }}</b><small class="mono" :title="taskId(record as Train)">{{ taskId(record as Train) }}</small></div></template>
         <template v-else-if="column.key === 'scene'"><div class="pp-cell"><span>{{ sceneOf(record.scene).t.replace('标准', '') }}</span><small>{{ record.walk === 'Flat' ? '平地全向行走' : '斜坡 / 台阶越障' }}</small></div></template>
         <template v-else-if="column.key === 'fw'"><span class="st-fw"><i :style="{ background: fwOf(record.fw).c }" />{{ fwOf(record.fw).t }}</span></template>
         <template v-else-if="column.key === 'envs'"><span class="mono">{{ record.envs }}</span></template>
-        <template v-else-if="column.key === 'it'"><a-progress :percent="Math.round((record.it / record.total) * 100)" size="small" :format="() => `${record.it}/${record.total}`" /></template>
+        <template v-else-if="column.key === 'it'"><div class="pp-cell"><small class="mono">{{ record.it }}/{{ record.total }}</small><a-progress :percent="Math.round((record.it / record.total) * 100)" size="small" :show-info="false" /></div></template>
         <template v-else-if="column.key === 'st'"><a-badge :status="ST[record.status].b" :text="ST[record.status].t" /></template>
         <template v-else-if="column.key === 'op'">
           <div class="pp-op">
@@ -88,6 +88,7 @@ const del = (t: Train) => Modal.confirm({ title: `删除训练任务「${t.name}
   </a-modal>
 </template>
 <style scoped>
+.pp-table :deep(.ant-badge-status) { white-space: nowrap; }
 .st-fw { display: inline-flex; align-items: center; gap: 8px; } .st-fw i { width: 6px; height: 6px; border-radius: 50%; }
 .st-f { margin-top: 12px; } .st-f :deep(.ant-form-item) { margin-bottom: 12px; }
 .st-sec { margin: 6px 0 10px; font-weight: 500; color: var(--title); }
@@ -98,5 +99,5 @@ const del = (t: Train) => Modal.confirm({ title: `删除训练任务「${t.name}
 .st-fwc i { position: absolute; left: 12px; top: 17px; width: 6px; height: 6px; border-radius: 50%; }
 .st-fwc small { color: var(--muted); font-size: 11.5px; }
 .st-fwc.on { border-color: #2ED3E6; background: rgba(46,211,230,.1); }
-.st-cmd { padding: 10px 12px; font-size: 11.5px; line-height: 1.6; color: #9FE6EF; background: #081220; border: 1px solid rgba(46,211,230,.15); border-radius: 8px; word-break: break-all; }
+.st-cmd { padding: 10px 12px; font-size: 11.5px; line-height: 1.6; color: var(--code-text); background: var(--code-bg); border: 1px solid rgba(46,211,230,.15); border-radius: 8px; word-break: break-all; }
 </style>

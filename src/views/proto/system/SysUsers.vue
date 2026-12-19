@@ -225,7 +225,7 @@ function resetFilters() {
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>用户管理</h2><p>维护平台账号，为用户分配一个或多个角色</p></div>
+    <h2>用户管理</h2>
     <div class="r" style="margin-left:auto"><a-button type="primary" @click="openModal()"><PlusOutlined />新增用户</a-button></div>
   </div>
   <section ref="host" class="pp-panel">

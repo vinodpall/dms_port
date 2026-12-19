@@ -23,7 +23,7 @@ const pctOf = (j: { v: number; lo: number; hi: number }) => ((j.v - j.lo) / (j.h
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>实时视口</h2><p>Isaac Sim 以 WebRTC 推流到浏览器，查看并行环境训练画面与单台机器人状态</p></div>
+    <h2>实时视口</h2>
     <div class="r" style="margin-left:auto; display:flex; gap:8px">
       <a-select :value="cur?.id" style="width: 240px" placeholder="选择训练中的任务" :options="running.map((t) => ({ value: t.id, label: t.name }))" @change="(v: any) => (task = v)" />
     </div>
@@ -48,7 +48,7 @@ const pctOf = (j: { v: number; lo: number; hi: number }) => ((j.v - j.lo) / (j.h
   <section v-else class="pp-panel sv-empty">暂无训练中的任务，请先在「训练任务」中启动训练</section>
 </template>
 <style scoped>
-.sv { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; height: calc(100vh - 190px); min-height: 520px; }
+.sv { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; height: calc(var(--workspace-h) - 60px); min-height: 520px; }
 .sv-stream { position: relative; overflow: hidden; padding: 0; background: #0f1f35; }
 .sv-top { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; align-items: center; gap: 12px; font-size: 12px; color: #9FE6EF; }
 .sv-live { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 6px; background: rgba(255,90,90,.18); color: #FFB3B3; font-weight: 500; }

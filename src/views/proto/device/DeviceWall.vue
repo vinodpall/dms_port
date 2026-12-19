@@ -204,10 +204,10 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
 </template>
 
 <style scoped>
-.dw { display: flex; flex-direction: column; height: calc(100vh - 108px); min-height: 560px; overflow: hidden; }
-.dw.fs { height: 100vh; min-height: 0; border: 0; border-radius: 0; background: #07111F; }
+.dw { display: flex; flex-direction: column; height: var(--workspace-h); min-height: 560px; overflow: hidden; }
+.dw.fs { height: 100vh; min-height: 0; border: 0; border-radius: 0; background: var(--surface); }
 .dw-wall { display: grid; flex: 1; min-height: 0; margin: 10px; }
-.dw-side { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: rgba(8,18,32,.3); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.dw-side { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .panel-left .dw-side { grid-area: 1 / 1 / -1 / 2; }
 .panel-right .dw-side { grid-area: 2 / 2; }
 .panel-bottom .dw-side { grid-area: -2 / 1 / -1 / -1; }
@@ -235,16 +235,16 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
 .dw-dh .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; } .dw-dh .nm b { font-size: 13px; font-weight: 500; } .dw-dh .nm small { font-size: 11px; color: var(--faint); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dw-dh em { font-style: normal; font: 11px/18px var(--mono); min-width: 20px; text-align: center; color: var(--muted); padding: 0 6px; border-radius: 8px; background: rgba(46,211,230,.08); }
 .dw-chs { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 6px 44px; }
-.dw-ch { margin: 0; overflow-wrap: anywhere; display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12.5px; color: var(--muted); border-radius: 6px; cursor: pointer; } .dw-ch:hover { background: rgba(46,211,230,.06); } .dw-ch.on { color: #fff; }
+.dw-ch { margin: 0; overflow-wrap: anywhere; display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12.5px; color: var(--muted); border-radius: 6px; cursor: pointer; } .dw-ch:hover { background: rgba(46,211,230,.06); } .dw-ch.on { color: var(--accent-text); }
 .dw-bar { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 12px; min-height: 48px; padding: 8px 14px; border-bottom: 1px solid rgba(46,211,230,.1); }
 .dw-bar .lb { font-size: 12.5px; color: var(--muted); } .dw-bar .sp { flex: 1; }
 .dw-bar .sw { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .dw-bar .ant-radio-group { display: flex; flex-wrap: wrap; }
 .dw-none { display: grid; place-items: center; color: var(--faint); font-size: 13px; }
-.dw-fs { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; cursor: pointer; background: rgba(46,211,230,.06); border: 1px solid rgba(46,211,230,.35); border-radius: 6px; color: #BFEFF6; transition: all .2s; }
-.dw-fs:hover { color: #fff; border-color: #2ED3E6; background: rgba(46,211,230,.16); }
+.dw-fs { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; cursor: pointer; background: rgba(46,211,230,.06); border: 1px solid rgba(46,211,230,.35); border-radius: 6px; color: var(--accent-text); transition: all .2s; }
+.dw-fs:hover { color: var(--title); border-color: #2ED3E6; background: rgba(46,211,230,.16); }
 .dw-fs svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.dw-cell { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: #0C1523; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.dw-cell { --muted: #b6cadc; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: #0C1523; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .dw-cell :deep(.rtv), .dw-off { flex: 1; height: auto; min-height: 0; }
 .dw-cell.act { border-color: #2ED3E6; box-shadow: 0 0 0 1px #2ED3E6; }
 .dw-cell.main { border-color: rgba(255,193,92,.6); }
@@ -258,7 +258,7 @@ document.addEventListener('fullscreenchange', onFs); onBeforeUnmount(() => docum
 .dw-wall:not(.captions) .dw-act { position: absolute; right: 6px; top: 6px; }
 .dw-wall:not(.captions) .dw-cell:not(:hover):not(:focus-within) .dw-act { opacity: 0; pointer-events: none; }
 .dw-wall:not(.captions) .dw-cell:is(:hover,:focus-within) .dw-hud { padding-right: 92px; }
-.captions .dw-hud { position: static; flex: none; background: rgba(29,57,86,.84); }
+.captions .dw-hud { position: static; flex: none; background: var(--surface-2); color: var(--text); }
 .captions .dw-hud em { order: -1; }
 .main .dw-act button:first-child { color: #ffc15c; }
 .dw-act button { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; font-size: 12px; color: #E6F7FB; cursor: pointer; background: rgba(8,18,32,.72); border: 1px solid rgba(46,211,230,.3); border-radius: 6px; }

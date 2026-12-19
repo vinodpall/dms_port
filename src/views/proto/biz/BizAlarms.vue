@@ -366,7 +366,7 @@ const fall = reactive({ on: true, roll: 45, pitch: 45, lowBattery: 20 })
 .al-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 16px; border-bottom: 1px solid rgba(46,211,230,.1); font-size: 13px; color: var(--muted); }
 .al-filter .chips { display: flex; gap: 6px; margin-right: 12px; }
 .al-filter .chips button { padding: 3px 12px; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; background: rgba(46,211,230,.05); border: 1px solid var(--line); border-radius: 7px; }
-.al-filter .chips button.on { color: #fff; border-color: var(--accent); background: var(--accent-soft); } .al-filter .chips em { margin-left: 6px; font-style: normal; font-family: var(--mono); color: var(--faint); }
+.al-filter .chips button.on { color: var(--title); border-color: var(--accent); background: var(--accent-soft); } .al-filter .chips em { margin-left: 6px; font-style: normal; font-family: var(--mono); color: var(--faint); }
 .al-type { display: inline-flex; align-items: center; gap: 6px; } .al-type i { width: 7px; height: 7px; border-radius: 50%; }
 :deep(.al-pend) td:first-child { box-shadow: inset 2px 0 0 #FF7A7A; }
 .al-rule { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }

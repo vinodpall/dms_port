@@ -30,7 +30,7 @@ const del = (a: Asset) => Modal.confirm({ title: `删除模型「${a.name}」？
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>模型资产</h2><p>上传 URDF 模型包，一键转换为 Isaac Sim 可用的 USD 资产，转换完成后可下载或在训练任务中选用</p></div>
+    <h2>模型资产</h2>
   </div>
   <div class="sa">
     <section class="pp-panel sa-up">
@@ -82,7 +82,7 @@ const del = (a: Asset) => Modal.confirm({ title: `删除模型「${a.name}」？
   </div>
 </template>
 <style scoped>
-.sa { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; height: calc(100vh - 190px); min-height: 520px; }
+.sa { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; height: calc(var(--workspace-h) - 60px); min-height: 520px; }
 .sa > .pp-panel { min-height: 0; }
 .sa-up { display: flex; flex-direction: column; gap: 12px; overflow: auto; padding-bottom: 16px; }
 .sa-up > :not(.pp-panel-h) { margin: 0 16px; }

@@ -19,7 +19,7 @@ const totalCount = computed(() => ov.value?.total ?? all.value.length)
 const modelCount = computed(() => ov.value?.model_count ?? fleet.models.length)
 const vendors = computed(() => new Set(fleet.models.map((m) => m.vendor).filter((x) => x && x !== '—')).size || fleet.models.length)
 const typesN = computed(() => fleet.categories.length || new Set(fleet.models.map((m) => m.type)).size)
-const SC: Record<DeviceStatus, string> = { online: '#2ED3E6', fault: '#FF7A7A', maintenance: '#FFA940', offline: '#4A6380' }
+const SC: Record<DeviceStatus, string> = { online: 'var(--ok)', fault: 'var(--bad)', maintenance: 'var(--warn)', offline: 'var(--faint)' }
 const status = computed(() =>
   STATUSES.map((s) => ({
     s,
@@ -104,7 +104,7 @@ const recent = computed(() => {
 </script>
 
 <template>
-  <div class="pp-head"><div><h2>设备概览</h2><p>设备库存、型号构成与待处理事项</p></div></div>
+  <div class="pp-head"><div><h2>设备概览</h2></div></div>
 
   <section class="pp-panel ds-hero">
     <div class="nums">
@@ -114,7 +114,7 @@ const recent = computed(() => {
       <div><b class="mono">{{ vendors }}</b><span>厂商</span></div>
     </div>
     <div class="mix">
-      <div class="cap">设备状态 <span v-if="ov" class="muted" style="margin-left:10px;font-weight:400">插件在线 {{ ov.plugin_online }} / {{ ov.plugin_count }}</span></div>
+      <div class="cap">设备状态 <span v-if="ov?.plugin_count != null && ov.plugin_online != null" class="muted" style="margin-left:10px;font-weight:400">插件在线 {{ ov.plugin_online }} / {{ ov.plugin_count }}</span></div>
       <div class="bar"><i v-for="x in status" v-show="x.n" :key="x.s" :style="{ flexGrow: x.n, background: SC[x.s] }" /></div>
       <div class="legend">
         <button v-for="x in status" :key="x.s" type="button" :class="{ bad: x.s === 'fault' && x.n }" @click="emit('list', { status: x.s })">
@@ -132,7 +132,8 @@ const recent = computed(() => {
           <button v-for="x in typeTabs" :key="x.t" type="button" :class="{ on: tf === x.t }" @click="tf = x.t">{{ typeLabel(x.t) }}</button>
         </div>
       </div>
-      <div class="ds-chart" :class="{ tight: bars.length > 10 }">
+      <div v-if="!bars.length" class="ds-empty">暂无型号库存</div>
+      <div v-else class="ds-chart" :class="{ tight: bars.length > 10 }">
         <div class="y"><span v-for="v in ticks" :key="v" class="mono" :style="{ bottom: `calc(var(--xb) + (100% - var(--xb) - var(--pt)) * ${v / yMax})` }">{{ v }}</span></div>
         <div class="plot">
           <i v-for="v in ticks" :key="v" class="grid" :class="{ base: v === 0 }" :style="{ bottom: `calc(var(--xb) + (100% - var(--xb) - var(--pt)) * ${v / yMax})` }" />
@@ -150,21 +151,22 @@ const recent = computed(() => {
 
     <div class="ds-col">
       <section class="pp-panel ds-todo-p">
-        <div class="pp-panel-h"><h3>待处理</h3><span class="ds-cnt">{{ todo.length }}</span></div>
+        <div class="pp-panel-h"><h3>待处理</h3><span v-if="todo.length" class="ds-cnt">{{ todo.length }}</span></div>
         <ul v-if="todo.length" class="ds-todo">
           <li v-for="x in todo" :key="x.d.id + x.tag" :class="x.lv" @click="emit('open', x.d)">
-            <em class="tag">{{ x.tag }}</em><b>{{ x.d.name }}</b><span class="muted">{{ x.modelName }}</span><small class="mono">{{ x.why }}</small><RightOutlined class="go" />
+            <em class="tag">{{ x.tag }}</em><b :title="x.d.name">{{ x.d.name }}</b><span class="muted">{{ x.modelName }}</span><small class="mono">{{ x.why }}</small><RightOutlined class="go" />
           </li>
         </ul>
-        <a-empty v-else description="暂无待处理设备" style="margin: auto" />
+        <div v-else class="ds-empty">暂无待处理设备</div>
       </section>
       <section class="pp-panel ds-new">
         <div class="pp-panel-h"><h3>最近入库</h3></div>
-        <ul class="ds-todo">
+        <ul v-if="recent.length" class="ds-todo">
           <li v-for="item in recent" :key="item.d.id" @click="emit('open', item.d)">
-            <DeviceGlyph :type="item.d.type" :size="20" :color="typeColor(item.d.type)" /><b>{{ item.d.name }}</b><span class="muted">{{ item.sub }}</span><small class="mono muted">{{ item.date }}</small>
+            <DeviceGlyph :type="item.d.type" :size="20" :color="typeColor(item.d.type)" /><b :title="item.d.name">{{ item.d.name }}</b><span class="muted" :title="item.sub">{{ item.sub }}</span><small class="mono muted">{{ item.date }}</small>
           </li>
         </ul>
+        <div v-else class="ds-empty">暂无入库记录</div>
       </section>
     </div>
   </div>
@@ -172,12 +174,12 @@ const recent = computed(() => {
 
 <style scoped>
 /* 总览条 */
-.ds-hero { display: flex; align-items: center; gap: 40px; padding: 20px 28px; margin-bottom: 16px; background: linear-gradient(100deg, rgba(46,211,230,.08), rgba(46,211,230,0) 55%), var(--panel, rgba(22,40,64,.7)); }
+.ds-hero { display: flex; align-items: center; gap: 40px; padding: 20px 28px; margin-bottom: 16px; flex-wrap: wrap; }
 .ds-hero .nums { display: flex; gap: 8px; padding-right: 40px; border-right: 1px solid var(--line); }
 .ds-hero .nums > * { display: flex; flex-direction: column; gap: 2px; min-width: 72px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; font: inherit; text-align: left; color: inherit; }
 .ds-hero .nums button { cursor: pointer; } .ds-hero .nums button:hover { background: rgba(46,211,230,.06); }
 .ds-hero .nums b { font-size: 30px; font-weight: 600; color: var(--title); line-height: 1.15; } .ds-hero .nums span { font-size: 12.5px; color: var(--muted); }
-.ds-hero .mix { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.ds-hero .mix { flex: 1 1 270px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .ds-hero .cap { font-size: 12.5px; color: var(--muted); }
 .ds-hero .mix .bar { display: flex; gap: 3px; height: 8px; border-radius: 4px; overflow: hidden; }
 .ds-hero .mix .bar i { display: block; height: 8px; flex-basis: 0; }
@@ -188,13 +190,13 @@ const recent = computed(() => {
 .ds-hero .legend b { font-size: 15px; font-weight: 600; color: var(--title); } .ds-hero .legend .bad b { color: var(--bad); }
 
 /* 主区 */
-.ds-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; height: max(560px, calc(100vh - 306px)); }
+.ds-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; height: max(440px, calc(var(--workspace-h) - 188px)); }
 .ds-col { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 .ds-stock, .ds-col > .pp-panel { display: flex; flex-direction: column; min-height: 0; }
-.ds-todo-p { flex: 1; } .ds-new { flex: none; }
-.ds-seg { display: flex; padding: 2px; border-radius: 6px; background: rgba(46,211,230,.06); border: 1px solid var(--line); }
+.ds-todo-p { flex: 1; } .ds-new { min-height: 120px; flex: 0 1 auto; max-height: 70%; }
+.ds-seg { display: flex; flex-wrap: wrap; padding: 2px; border-radius: 6px; background: rgba(46,211,230,.06); border: 1px solid var(--line); }
 .ds-seg button { padding: 2px 12px; border: 0; border-radius: 4px; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
-.ds-seg button.on { background: rgba(46,211,230,.18); color: #2ED3E6; }
+.ds-seg button.on { background: rgba(46,211,230,.18); color: var(--accent-text); }
 
 /* 型号卡片 */
 
@@ -206,11 +208,11 @@ const recent = computed(() => {
 .ds-todo li:hover { background: rgba(46,211,230,.05); }
 .ds-todo .tag { flex: none; padding: 0 6px; line-height: 18px; border-radius: 3px; font-style: normal; font-size: 11.5px; background: rgba(106,132,160,.18); color: var(--muted); }
 .ds-todo .bad .tag { background: rgba(255,122,122,.14); color: var(--bad); } .ds-todo .warn .tag { background: rgba(255,193,92,.14); color: var(--warn); }
-.ds-todo b { font-weight: 500; width: 78px; flex: none; }
+.ds-todo b { font-weight: 500; flex: 0 0 26%; }
 .ds-todo span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .ds-todo small { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); }
 .ds-todo .go { font-size: 10px; color: var(--faint, #5d7690); }
-.ds-chart { --c: #2ED3E6; --xb: 40px; --pt: 26px; flex: 1; min-height: 0; display: flex; gap: 10px; padding: 12px 20px 14px 14px; }
+.ds-chart { --c: var(--chart-1); --xb: 40px; --pt: 26px; flex: 1; min-height: 0; display: flex; gap: 10px; padding: 12px 20px 14px 14px; }
 .ds-chart .y { position: relative; width: 22px; flex: none; }
 .ds-chart .y span { position: absolute; right: 0; transform: translateY(50%); font-size: 11px; color: var(--muted); line-height: 1; }
 .ds-chart .plot { position: relative; flex: 1; min-width: 0; display: flex; gap: 18px; }
@@ -220,8 +222,7 @@ const recent = computed(() => {
 .ds-chart .col { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .ds-chart .track { flex: 1; min-height: 0; display: flex; align-items: flex-end; justify-content: center; padding-top: var(--pt); }
 .ds-chart .bar { position: relative; width: 100%; max-width: 34px; border-radius: 5px 5px 1px 1px; transition: height .7s cubic-bezier(.2,.8,.2,1), filter .15s, opacity .15s;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 92%, #fff 8%) 0%, color-mix(in srgb, var(--c) 55%, transparent) 55%, color-mix(in srgb, var(--c) 16%, transparent) 100%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+  background: var(--c); }
 .ds-chart .bar b { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -5px); font-size: 12.5px; font-weight: 600; color: var(--title); }
 .ds-chart .lb { height: 40px; flex: none; padding: 8px 0 0; font-size: 11.5px; line-height: 1.3; color: var(--muted); text-align: center; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -232,4 +233,14 @@ const recent = computed(() => {
 .ds-chart .plot:has(.col:hover) .col:not(:hover) .bar { opacity: .45; }
 .ds-chart .col:hover .bar { filter: brightness(1.15); }
 .ds-chart .col:hover .lb { color: var(--title); }
+.ds-empty { margin: auto; padding: 20px; color: var(--muted); font-size: 13px; }
+.ds-todo li b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-todo li span.muted { max-width: 44%; }
+@media (max-width: 1100px) {
+  .ds-main { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .ds-stock { min-height: 300px; }
+  .ds-new { max-height: 320px; }
+  .ds-hero { gap: 18px; padding: 16px; }
+  .ds-hero .nums { padding-right: 0; border: 0; }
+}
 </style>

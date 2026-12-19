@@ -224,6 +224,6 @@ async function submitRun() {
 .tl-h { display: flex; justify-content: space-between; margin: 4px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
 .tl-h span:last-child { font-weight: 400; font-size: 12px; color: var(--muted); }
 .tl-check { margin-bottom: 10px; padding: 6px 12px; background: rgba(46,211,230,.04); border: 1px solid var(--line); border-radius: 7px; min-height: 44px; }
-.tl-check .bad { color: #FF7A7A; }
+.tl-check .bad { color: var(--crit); }
 .tl-note { margin: 0 0 12px; font-size: 12.5px; }
 </style>

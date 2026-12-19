@@ -41,8 +41,11 @@ export const useSession = defineStore('session', () => {
   const role = ref<RoleKey>(mapRoleKey(cached?.role?.code))
   const mustResetPwd = ref<boolean>(!!cached?.must_reset_pwd)
 
-  // 赛博风格固定为深色模式
-  const dark = computed(() => true)
+  const dark = ref(lsGet('dms_port_theme') !== 'light')
+  function toggleTheme() {
+    dark.value = !dark.value
+    lsSet('dms_port_theme', dark.value ? 'dark' : 'light')
+  }
   const info = computed(() => {
     const p = profile.value
     if (p?.user) {
@@ -58,8 +61,8 @@ export const useSession = defineStore('session', () => {
   const pages = computed(() => profile.value?.pages ?? [])
   const actions = computed(() => profile.value?.actions ?? [])
 
-  watch(() => role.value, () => {
-    document.documentElement.setAttribute('data-theme', 'dark')
+  watch(dark, (enabled) => {
+    document.documentElement.setAttribute('data-theme', enabled ? 'dark' : 'light')
     document.documentElement.setAttribute('data-skin', 'cyber')
   }, { immediate: true })
 
@@ -139,5 +142,5 @@ export const useSession = defineStore('session', () => {
     clearSession()
   }
 
-  return { can, hasPage, role, authed, mustResetPwd, user, roles, pages, actions, login, logout, clearSession, refreshMe, clearMustResetPwd, dark, info }
+  return { can, hasPage, role, authed, mustResetPwd, user, roles, pages, actions, login, logout, clearSession, refreshMe, clearMustResetPwd, dark, toggleTheme, info }
 })

@@ -114,7 +114,7 @@ function del(r: RoleListItem) {
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>角色管理</h2><p>按岗位定义角色，角色决定可访问的模块、页面与操作按钮</p></div>
+    <h2>角色管理</h2>
     <div class="r" style="margin-left:auto"><a-button type="primary" @click="openModal()"><PlusOutlined />新增角色</a-button></div>
   </div>
   <section ref="host" class="pp-panel">

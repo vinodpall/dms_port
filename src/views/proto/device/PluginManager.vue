@@ -108,13 +108,13 @@ function delPlugin(p: PluginOut) {
     </div>
 
     <div class="pm-grid">
-      <section v-for="p in list" :key="p.id" class="pp-panel pm-card" :style="{ '--sc': p.is_online ? '#45E3A8' : '#8EA6BE' }">
+      <section v-for="p in list" :key="p.id" class="pp-panel pm-card" :style="{ '--sc': p.is_online ? 'var(--ok)' : 'var(--faint)' }">
         <div class="pm-top">
           <span class="pm-ic"><ApiOutlined /></span>
           <div class="pm-t"><b>{{ p.name }}</b><small class="mono muted">{{ p.plugin_id }} · v{{ p.version }}</small></div>
           <a-badge class="pm-st" :status="p.is_online ? 'success' : 'default'" :text="p.is_online ? '在线' : '离线'" />
         </div>
-        <p class="pm-desc">{{ p.description || '外部接入插件，通过注册时上报 Manifest 描述型号与控制能力。' }}</p>
+        <p v-if="p.description" class="pm-desc">{{ p.description }}</p>
         <dl class="pm-meta">
           <div><dt>厂商</dt><dd>{{ p.vendor || '—' }}</dd></div>
           <div><dt>SDK / 协议</dt><dd>{{ p.sdk || '—' }}</dd></div>
@@ -145,7 +145,6 @@ function delPlugin(p: PluginOut) {
       <a-spin :spinning="manifestLoading">
         <div class="pm-mfbar">
           <span class="muted">插件标识：<span class="mono">{{ detail?.plugin_id }}</span></span>
-          <span class="muted pm-mfhint">外部进程自主上报心跳与模型描述符，平台侧只读监控</span>
         </div>
         <pre class="pm-json mono">{{ mfText }}</pre>
       </a-spin>
@@ -156,17 +155,17 @@ function delPlugin(p: PluginOut) {
 <style scoped>
 .pm-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .pm-kpi { display: flex; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.pm-kpi > div { padding: 10px 22px; background: var(--panel-2, #13263f); min-width: 112px; }
+.pm-kpi > div { padding: 10px 22px; background: var(--surface); min-width: 112px; }
 .pm-kpi small { display: block; font-size: 12px; color: var(--muted); }
-.pm-kpi b { font-size: 22px; font-weight: 600; color: var(--title); } .pm-kpi b.ok { color: #45E3A8; } .pm-kpi b.err { color: #FF6B6B; }
-.pm-tool { display: flex; gap: 10px; }
-.pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; }
+.pm-kpi b { font-size: 22px; font-weight: 600; color: var(--title); } .pm-kpi b.ok { color: var(--ok); } .pm-kpi b.err { color: var(--crit); }
+.pm-tool { display: flex; flex-wrap: wrap; gap: 10px; }
+.pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 16px; }
 .pm-card { position: relative; display: flex; flex-direction: column; padding: 16px 18px 14px; border-top: 2px solid var(--sc); }
 .pm-top { display: flex; align-items: center; gap: 12px; }
 .pm-ic { width: 38px; height: 38px; flex: none; display: grid; place-items: center; font-size: 18px; color: var(--sc); background: color-mix(in srgb, var(--sc) 12%, transparent); border-radius: 8px; }
 .pm-t { flex: 1; min-width: 0; } .pm-t b { display: block; font-size: 15px; color: var(--title); font-weight: 600; } .pm-t small { font-size: 11.5px; }
-.pm-desc { margin: 10px 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.6; min-height: 40px; }
-.pm-meta { margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; padding: 10px 12px; border-radius: 6px; background: rgba(10,24,42,.45); }
+.pm-desc { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+.pm-meta { margin: 12px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; padding: 10px 12px; border-radius: 6px; background: var(--surface-2); }
 .pm-meta dt { font-size: 11.5px; color: var(--faint); } .pm-meta dd { margin: 1px 0 0; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pm-models { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; } .pm-models > span:first-child { margin-right: 4px; }
 .pm-caps { margin-top: 10px; }
@@ -174,6 +173,6 @@ function delPlugin(p: PluginOut) {
 .pm-ops { margin-top: auto; padding-top: 14px; display: flex; align-items: center; gap: 8px; }
 .pm-since { margin-right: auto; font-size: 12px; }
 .pm-empty { grid-column: 1 / -1; padding: 60px 0; }
-.pm-mfbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; } .pm-mfhint { margin-left: auto; font-size: 12px; }
-.pm-json { max-height: 520px; overflow: auto; margin: 0; padding: 14px 16px; border-radius: 6px; background: #0a1524; border: 1px solid var(--line); color: #9FE6EF; font-size: 12px; line-height: 1.55; }
+.pm-mfbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.pm-json { max-height: 520px; overflow: auto; margin: 0; padding: 14px 16px; border-radius: 6px; background: var(--code-bg); border: 1px solid var(--line); color: var(--code-text); font-size: 12px; line-height: 1.55; }
 </style>

@@ -121,16 +121,16 @@ async function exportCsv() {
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>审计日志</h2><p>检索与导出平台关键操作审计记录</p></div>
+    <h2>审计日志</h2>
     <div class="r" style="margin-left:auto">
       <a-button :loading="exporting" @click="exportCsv"><DownloadOutlined />导出 CSV</a-button>
     </div>
   </div>
   <div class="au-kpis">
     <div class="au-kpi"><small>总记录</small><b>{{ stats.total }}</b></div>
-    <div class="au-kpi"><small>成功</small><b style="color:#45E3A8">{{ stats.success }}</b></div>
-    <div class="au-kpi"><small>告警</small><b style="color:#FFC15C">{{ stats.warn }}</b></div>
-    <div class="au-kpi"><small>失败</small><b style="color:#FF7A7A">{{ stats.failed }}</b></div>
+    <div class="au-kpi"><small>成功</small><b style="color: var(--ok)">{{ stats.success }}</b></div>
+    <div class="au-kpi"><small>告警</small><b style="color: var(--warn)">{{ stats.warn }}</b></div>
+    <div class="au-kpi"><small>失败</small><b style="color: var(--crit)">{{ stats.failed }}</b></div>
   </div>
   <section class="pp-panel">
     <div class="pp-filter">
@@ -181,10 +181,10 @@ async function exportCsv() {
 </template>
 <style scoped>
 .au-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
-.au-kpi { padding: 10px 14px; background: rgba(22,40,64,.7); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; gap: 2px; }
+.au-kpi { padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; gap: 2px; }
 .au-kpi small { font-size: 12px; color: var(--muted); }
 .au-kpi b { font-size: 20px; font-family: var(--mono); color: var(--title); }
 .au-detail { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; font-size: 13px; }
 .au-detail span { color: var(--muted); }
-.au-json { margin-top: 8px; padding: 10px; max-height: 280px; overflow: auto; background: rgba(0,0,0,.25); border-radius: 6px; font-size: 12px; }
+.au-json { margin-top: 8px; padding: 10px; max-height: 280px; overflow: auto; background: var(--code-bg); color: var(--code-text); border-radius: 6px; font-size: 12px; }
 </style>

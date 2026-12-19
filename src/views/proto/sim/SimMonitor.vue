@@ -23,7 +23,7 @@ const exp = (t: string) => message.success(`已导出测试验证报告（${t}�
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>训练监控</h2><p>实时解析 Isaac Lab 写出的 TensorBoard 日志，评估训练效果并导出测试验证报告</p></div>
+    <h2>训练监控</h2>
     <div class="r" style="margin-left:auto; display:flex; gap:8px">
       <a-select :value="cur?.id" style="width: 220px" :options="list.map((t) => ({ value: t.id, label: t.name }))" @change="(v: any) => (task = v)" />
       <a-button @click="exp('JSON')">导出 JSON</a-button>

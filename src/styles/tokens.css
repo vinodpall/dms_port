@@ -1,0 +1,195 @@
+/* ==========================================================================
+   单一主题变量源（Single Source of Truth）
+   1. 默认深色：深海蓝 + 青色赛博工业风 (:root, :root[data-theme="dark"])
+   2. 浅色方案：雾银岩灰 + 暖瓷白面板 + 工业深青蓝 (:root[data-theme="light"])
+   ========================================================================== */
+
+:root,
+:root[data-theme="dark"] {
+  --font-sans: 'IBM Plex Sans', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-brand: 'Noto Sans SC', 'HarmonyOS Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --mono: var(--font-mono);
+  --nav-w: 216px;
+
+  /* 背景与网格 */
+  --bg: #0F1F35;
+  --bg-hi: #18355A;
+  --grid-line: rgba(46, 211, 230, 0.045);
+
+  /* 顶栏与侧栏壳层 */
+  --top-bg: var(--surface);
+  --top-border: rgba(46, 211, 230, 0.16);
+  --side-bg: #0e1d30;
+  --side-border: rgba(46, 211, 230, 0.13);
+  --menu-on: #FFFFFF;
+  --menu-sel-bg: rgba(38, 198, 218, 0.15);
+
+  /* 卡片与层级表面 */
+  --surface: #162A45;
+  --surface-elevated: #1A3150;
+  --surface-2: #1B3352;
+  --surface-3: #234064;
+  --card-bg: var(--surface);
+  --card-corner: rgba(46, 211, 230, 0.45);
+  --input-bg: #142640;
+
+  /* 边框与分割线 */
+  --line: #2B4A6D;
+  --line-strong: #3B638E;
+  --th-bg: rgba(29, 54, 86, 0.78);
+  --row-line: rgba(43, 74, 109, 0.65);
+  --scroll: #33597F;
+
+  /* 文字层级 */
+  --title: #FFFFFF;
+  --text: #F2F7FC;
+  --muted: #A8BFD4;
+  --faint: #7E98B2;
+  --placeholder: rgba(168, 191, 212, 0.48);
+
+  /* 品牌强调色与统一无渐变按钮色 */
+  --cyan: #2ED3E6;
+  --accent: #26C6DA;
+  --accent-hover: #38D6E8;
+  --accent-solid: #1698AE;
+  --accent-solid-hover: #1CAEC7;
+  --accent-soft: rgba(38, 198, 218, 0.13);
+  --accent-text: #7EEFFF;
+  --on-accent: #FFFFFF;
+  --btn-bg: rgba(27, 51, 82, 0.78);
+  --btn-hover-bg: rgba(38, 198, 218, 0.11);
+
+  /* 页签与分段器 */
+  --tab-track: rgba(12, 25, 43, 0.72);
+  --tab-active-bg: #1E3A5C;
+  --tab-active-border: rgba(46, 211, 230, 0.45);
+
+  /* 语义状态色 */
+  --ok: #38D399;
+  --good: #45E3A8;
+  --good-soft: rgba(69, 227, 168, 0.13);
+  --good-solid: #22C08A;
+
+  --warn: #FFC15C;
+  --warn-soft: rgba(255, 193, 92, 0.14);
+  --warn-solid: #F0A222;
+
+  --bad: #FF7A7A;
+  --crit: #FF7A7A;
+  --crit-soft: rgba(255, 107, 107, 0.14);
+  --crit-solid: #E5484D;
+
+  /* 图表与代码块 */
+  --chart-1: #26C6DA;
+  --chart-2: #3B82F6;
+  --chart-grid: #254064;
+  --chart-axis: #9AB4CA;
+  --code-bg: #0D192B;
+  --code-text: #D2E3F3;
+
+  /* 阴影与遮罩 */
+  --shadow-card: none;
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(46, 211, 230, 0.14);
+  --overlay: rgba(8, 16, 30, 0.66);
+  color-scheme: dark;
+}
+
+/* 雾银岩灰 · 工业浅色主题（避免惨白刺眼，冷岩灰底布 + 冰灰蓝侧栏 + 暖瓷白卡片） */
+:root[data-theme="light"] {
+  --bg: #EAF0F6;
+  --bg-hi: #F3F7FB;
+  --grid-line: rgba(18, 52, 86, 0.042);
+
+  --top-bg: var(--surface);
+  --top-border: #CFDCE8;
+  --side-bg: #E2EAF2;
+  --side-border: #CFDCE8;
+  --menu-on: #0B6A7A;
+  --menu-sel-bg: rgba(13, 138, 158, 0.13);
+
+  --surface: #F9FBFD;
+  --surface-elevated: #FFFFFF;
+  --surface-2: #EFF4F9;
+  --surface-3: #E2EAF2;
+  --card-bg: #F9FBFD;
+  --card-corner: rgba(13, 138, 158, 0.38);
+  --input-bg: #FFFFFF;
+
+  --line: #D2DCE7;
+  --line-strong: #B6C5D6;
+  --th-bg: #EDF2F8;
+  --row-line: #DFE7F0;
+  --scroll: #B4C3D4;
+
+  --title: #0F233C;
+  --text: #182C44;
+  --muted: #566B84;
+  --faint: #7E92A8;
+  --placeholder: #8FA1B5;
+
+  --cyan: #0D8A9E;
+  --accent: #0D8A9E;
+  --accent-hover: #0F9FB5;
+  --accent-solid: #0D8A9E;
+  --accent-solid-hover: #0B7789;
+  --accent-soft: rgba(13, 138, 158, 0.11);
+  --accent-text: #0A6E7F;
+  --on-accent: #FFFFFF;
+  --btn-bg: #FFFFFF;
+  --btn-hover-bg: rgba(13, 138, 158, 0.08);
+
+  --tab-track: #E2EAF2;
+  --tab-active-bg: #FFFFFF;
+  --tab-active-border: #B8CBD9;
+
+  --ok: #15885A;
+  --good: #147D52;
+  --good-soft: rgba(21, 136, 90, 0.12);
+  --good-solid: #189663;
+
+  --warn: #B86E05;
+  --warn-soft: rgba(200, 125, 10, 0.13);
+  --warn-solid: #D4880F;
+
+  --bad: #C9332E;
+  --crit: #C9332E;
+  --crit-soft: rgba(212, 56, 51, 0.11);
+  --crit-solid: #D43833;
+
+  --chart-1: #0D8A9E;
+  --chart-2: #2563EB;
+  --chart-grid: #DCE5EF;
+  --chart-axis: #5B7088;
+  --code-bg: #152438;
+  --code-text: #DCE9F6;
+
+  --shadow-card: 0 1px 3px rgba(15, 35, 60, 0.05), 0 6px 16px rgba(15, 35, 60, 0.03);
+  --shadow-pop: 0 14px 34px rgba(15, 35, 60, 0.14), 0 1px 4px rgba(15, 35, 60, 0.06);
+  --overlay: rgba(15, 28, 46, 0.42);
+  color-scheme: light;
+}
+
+:root {
+  --top-height: 58px;
+  --page-x: 24px;
+  --page-y: 20px;
+  --workspace-h: calc(100dvh - var(--top-height) - 2 * var(--page-y));
+  --panel: var(--surface);
+  --panel-1: var(--surface);
+  --panel-2: var(--surface-2);
+  --well: var(--input-bg);
+  --axis: var(--chart-axis);
+  --glow: 46, 211, 230;
+  --nav-bg: var(--side-bg);
+  --nav-text: var(--text);
+  --nav-muted: var(--muted);
+  --nav-line: var(--accent);
+  --nav-active: var(--menu-sel-bg);
+  --nav-hover: var(--accent-soft);
+  --focus: var(--accent);
+}
+:root[data-theme="light"] { --glow: 13, 138, 158; }
+@media (max-width: 1200px) {
+  :root { --page-x: 16px; --page-y: 14px; }
+}

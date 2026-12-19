@@ -127,16 +127,16 @@ const reset = () => {
 }
 const modelOpts = computed(() => fleet.models.filter((m) => !f.type || m.type === f.type).map((m) => ({ value: m.id, label: m.name })))
 
-const onlineCount = computed(() => stats.value.online ?? fleet.devices.filter(isOnline).length)
+const onlineCount = computed(() => stats.value.online ?? (dirty.value ? undefined : fleet.devices.filter(isOnline).length))
 
 const columns = [
   { title: '设备', key: 'name', width: '18%' },
   { title: '型号', key: 'model', width: '16%' },
   { title: '状态', key: 'status', width: '14%' },
-  { title: '电量', key: 'battery', width: '9%', sorter: (a: Device, b: Device) => a.battery - b.battery },
+  { title: '电量', key: 'battery', align: 'right' as const, width: '9%', sorter: (a: Device, b: Device) => a.battery - b.battery },
   { title: '网络地址', key: 'ip', width: '17%' },
   { title: '所属场景 / 区域', dataIndex: 'area', width: '14%' },
-  { title: '操作', key: 'op', align: 'right' as const },
+  { title: '操作', key: 'op', width: 128, align: 'right' as const },
 ]
 const batColor = (b: number) => (b < 20 ? 'var(--bad)' : b < 40 ? 'var(--warn)' : 'var(--text)')
 
@@ -280,7 +280,8 @@ async function runImport(dryRun: boolean) {
 <template>
   <div>
     <div class="pp-head">
-      <div><h2>设备列表</h2><p>共 {{ total || fleet.devices.length }} 台设备，在线 {{ onlineCount }} 台</p></div>
+      <h2>设备列表</h2>
+      <span class="muted dl-count">共 {{ total }} 台<template v-if="onlineCount != null"> · 在线 {{ onlineCount }} 台</template></span>
       <div class="r" style="margin-left:auto; display:flex; gap:8px">
         <a-dropdown><a-button>批量 <DownOutlined /></a-button>
           <template #overlay>
@@ -302,7 +303,6 @@ async function runImport(dryRun: boolean) {
         <a-select v-model:value="f.status" allow-clear placeholder="状态" style="width: 110px" :options="statusOpts" />
         <a-select v-model:value="f.sceneId" allow-clear placeholder="所属场景" style="width: 160px" :options="sceneAreaOptions" />
         <a v-if="dirty" class="reset" @click="reset">重置</a>
-        <span class="sum">共<b>{{ total }}</b>台</span>
       </div>
 
       <a-table
@@ -312,16 +312,16 @@ async function runImport(dryRun: boolean) {
         row-key="id"
         size="middle"
         :pagination="{ current: page, total, pageSize, showSizeChanger: false, size: 'small', hideOnSinglePage: false }"
-        class="pp-table"
+        class="pp-table" table-layout="fixed" :scroll="{ x: 900 }"
         :custom-row="(r: Device) => ({ onClick: () => emit('open', r), style: 'cursor:pointer' })"
         @change="(p: any) => { page = p.current || 1; fetchList() }"
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
-            <div class="pp-cell"><b>{{ record.name }}</b><small class="mono">{{ record.code ? record.code + ' · ' : '' }}{{ record.sn }}</small></div>
+            <div class="pp-cell"><b :title="record.name">{{ record.name }}</b><small class="mono" :title="[record.code, record.sn].filter(Boolean).join(' · ')">{{ record.code ? record.code + ' · ' : '' }}{{ record.sn }}</small></div>
           </template>
           <template v-else-if="column.key === 'model'">
-            <div class="pp-cell"><span>{{ record.modelName || modelOf(record)?.name || '—' }}</span><small>{{ record.categoryName || TYPE_META[record.type as DeviceType]?.label }}<template v-if="record.vendor || modelOf(record)"> · {{ record.vendor || modelOf(record)?.vendor }}</template></small></div>
+            <div class="pp-cell"><span class="dl-text" :title="record.modelName || modelOf(record)?.name">{{ record.modelName || modelOf(record)?.name || '—' }}</span><small>{{ record.categoryName || TYPE_META[record.type as DeviceType]?.label }}<template v-if="record.vendor || modelOf(record)"> · {{ record.vendor || modelOf(record)?.vendor }}</template></small></div>
           </template>
           <template v-else-if="column.key === 'status'">
             <div class="pp-cell"><a-badge :status="STATUS_META[record.status as DeviceStatus]?.badge ?? 'default'" :text="STATUS_META[record.status as DeviceStatus]?.label ?? record.status" /><small v-if="record.status === 'offline'">最后在线 {{ record.lastSeen }}</small></div>
@@ -330,15 +330,15 @@ async function runImport(dryRun: boolean) {
             <span class="mono" :style="{ color: isOnline(record) ? batColor(record.battery) : 'var(--muted)' }">{{ isOnline(record) ? record.battery + '%' : '—' }}</span>
           </template>
           <template v-else-if="column.key === 'ip'">
-            <div class="pp-cell"><span class="mono">{{ record.ip }}</span><small v-if="record.publicIp" class="mono">外网 {{ record.publicIp }}</small></div>
+            <div class="pp-cell"><span class="mono dl-text" :title="record.ip">{{ record.ip }}</span><small v-if="record.publicIp" class="mono">外网 {{ record.publicIp }}</small></div>
           </template>
-          <template v-else-if="column.dataIndex === 'area'"><span class="dl-area">{{ record.area }}</span></template>
+          <template v-else-if="column.dataIndex === 'area'"><span class="dl-text" :title="record.area">{{ record.area }}</span></template>
           <template v-else-if="column.key === 'op'">
             <div class="pp-op" @click.stop>
               <a-tooltip v-if="hasTeleop(record as Device)" :title="canTeleop(record) ? '' : '设备离线、故障或维护中，暂不可遥操作'">
                 <a-button type="link" size="small" :disabled="!canTeleop(record)" @click="emit('teleop', record)">遥操作</a-button>
               </a-tooltip>
-              <a-dropdown v-if="session.can('robots:operate')" :trigger="['click']"><a-button type="text" size="small"><MoreOutlined /></a-button>
+              <a-dropdown v-if="session.can('robots:operate')" :trigger="['click']"><a-button type="text" size="small" aria-label="更多操作"><MoreOutlined /></a-button>
                 <template #overlay>
                   <a-menu @click="({ key }: { key: string }) => onMenu(key, record)">
                     <a-menu-item key="edit">编辑</a-menu-item>
@@ -410,4 +410,6 @@ async function runImport(dryRun: boolean) {
 
 <style scoped>
 .dl-main { min-width: 0; }
+.dl-count { font-size: 13px; font-variant-numeric: tabular-nums; }
+.dl-text { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

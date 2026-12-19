@@ -905,7 +905,7 @@ onBeforeUnmount(() => {
         <!-- 顶部标题 + KPI 行 -->
         <div class="ov-top">
           <div class="ov-title-row">
-            <div><h2 style="margin:0;font-size:18px">场景总览</h2><p style="margin:2px 0 0;font-size:12px;color:var(--muted)">全部训练场景的状态概况与设施异常提示</p></div>
+            <h2 class="ov-title">场景总览</h2>
             <a-button type="primary" size="small" @click="tab = 'lib'; openAddScene()"><PlusOutlined />新建场景</a-button>
           </div>
           <div class="ov-kpis">
@@ -951,7 +951,7 @@ onBeforeUnmount(() => {
                 <div><b>{{ item.scene_name || sceneById.get(item.scene_id)?.name || `#${item.scene_id}` }} · {{ item.name }}</b><span>{{ facStatusMeta(item.status).t }}{{ item.remark ? ' — '+item.remark : '' }}</span></div>
               </div>
             </div>
-            <div v-else class="ov-empty"><CheckCircleOutlined style="color:#45E3A8;font-size:20px" /><span>所有设施状态正常</span></div>
+            <div v-else class="ov-empty"><CheckCircleOutlined style="color: var(--ok);font-size:20px" /><span>所有设施状态正常</span></div>
           </div>
 
           <!-- 右列：近期预约 -->
@@ -1035,7 +1035,7 @@ onBeforeUnmount(() => {
                 <div><small>同时容纳</small><b>{{ cur.capacity ?? 0 }} 台</b></div>
                 <div><small>开放时间</small><b>{{ cur.open_hours || '—' }}</b></div>
                 <div><small>负责人</small><b>{{ cur.owner || '—' }}</b></div>
-                <div><small>难度等级</small><b><a-rate :value="cur.difficulty ?? 0" disabled style="font-size:11px;color:#FFC15C" /></b></div>
+                <div><small>难度等级</small><b><a-rate :value="cur.difficulty ?? 0" disabled style="font-size:11px;color: var(--warn)" /></b></div>
                 <div><small>创建日期</small><b class="mono">{{ fmtDate(cur.created_at) }}</b></div>
               </div>
             </div>
@@ -1172,7 +1172,7 @@ onBeforeUnmount(() => {
                   </template>
                   <template v-else-if="column.key==='battery'"><span class="mono">{{ record.battery != null ? record.battery + '%' : '-' }}</span></template>
                   <template v-else-if="column.key==='action'">
-                    <a style="color:#ff6b6b;font-size:12px;cursor:pointer" @click="removeSceneDevice(record as SceneDeviceOut)">移出场景</a>
+                    <a style="color: var(--crit);font-size:12px;cursor:pointer" @click="removeSceneDevice(record as SceneDeviceOut)">移出场景</a>
                   </template>
                 </template>
               </a-table>
@@ -1191,7 +1191,7 @@ onBeforeUnmount(() => {
       <div class="pp-head">
         <div>
           <h2>设施管理</h2>
-          <p>管理各场景内的固定设施档案与状态，共 {{ facTotal }} 项设施</p>
+          <p>共 {{ facTotal }} 项设施</p>
         </div>
         <div class="r" style="display:flex;align-items:center;gap:10px">
           <a-select :value="fSceneId" allow-clear placeholder="全部场景" style="width:180px"
@@ -1296,7 +1296,7 @@ onBeforeUnmount(() => {
     <!-- ═══════════════ 预约排程 ═══════════════ -->
     <template v-else-if="tab === 'booking'">
       <div class="pp-head">
-        <div><h2>预约排程</h2><p>管理各场景的使用预约与时段安排，系统自动检测时段冲突</p></div>
+        <h2>预约排程</h2>
         <div class="r" style="gap:10px;display:flex;align-items:center">
           <!-- 视图切换 -->
           <div class="bk-view-switch">
@@ -1539,7 +1539,7 @@ onBeforeUnmount(() => {
       <div v-if="planEditing" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch">
         <div>
           <a-textarea v-model:value="planJsonText" :rows="18" class="mono" style="font-size:12px" placeholder='[{"k":"zone","x":8,"y":8,"w":144,"h":84,"t":"主训练区"}]' />
-          <div v-if="planJsonErr" style="color:#ff6b6b;font-size:12px;margin-top:6px">{{ planJsonErr }}</div>
+          <div v-if="planJsonErr" style="color: var(--crit);font-size:12px;margin-top:6px">{{ planJsonErr }}</div>
         </div>
         <div style="aspect-ratio:16/10;align-self:center;width:100%"><ScenePlan :items="planPreviewItems" /></div>
       </div>
@@ -1574,11 +1574,11 @@ onBeforeUnmount(() => {
 <style scoped>
 /* ── KPI ── */
 /* ── 总览一屏布局 ── */
-.ov-page { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 108px); }
+.ov-page { display: flex; flex-direction: column; gap: 12px; height: var(--workspace-h); }
 .ov-top { flex: none; display: flex; flex-direction: column; gap: 10px; }
 .ov-title-row { display: flex; align-items: flex-start; justify-content: space-between; }
 .ov-kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
-.ov-kpi { position: relative; padding: 10px 14px 8px; background: rgba(22,40,64,.7); border: 1px solid var(--line); border-top: 2px solid var(--k); border-radius: 4px; overflow: hidden; }
+.ov-kpi { position: relative; padding: 10px 14px 8px; background: var(--surface); border: 1px solid var(--line);  border-radius: 4px; overflow: hidden; }
 .ov-kpi small { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 .ov-kpi b { font-size: 22px; font-weight: 600; color: var(--title); line-height: 1.2; }
 .ov-kpi em { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 3px; }
@@ -1598,7 +1598,7 @@ onBeforeUnmount(() => {
 
 /* 生命周期分布 */
 .ov-stages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 8px 16px 14px; }
-.ov-stage { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; font: inherit; text-align: left; color: var(--text); cursor: pointer; background: rgba(46,211,230,.04); border: 1px solid rgba(46,211,230,.12); border-left: 3px solid var(--c); border-radius: 4px; transition: all .2s; }
+.ov-stage { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; font: inherit; text-align: left; color: var(--text); cursor: pointer; background: rgba(46,211,230,.04); border: 1px solid rgba(46,211,230,.12);  border-radius: 4px; transition: all .2s; }
 .ov-stage:hover { background: rgba(46,211,230,.08); }
 .ov-stage small { font-size: 11px; color: var(--muted); }
 .ov-stage b { font-size: 18px; color: var(--c); font-family: var(--mono, monospace); line-height: 1.2; }
@@ -1607,7 +1607,7 @@ onBeforeUnmount(() => {
 /* 设施异常 */
 .ov-alerts { padding: 0 16px 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; }
 .ov-alert { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border-radius: 4px; font-size: 13px; }
-.ov-alert.bad  { background: rgba(255,122,122,.07); border: 1px solid rgba(255,122,122,.3); color: #FF7A7A; }
+.ov-alert.bad  { background: rgba(255,122,122,.07); border: 1px solid rgba(255,122,122,.3); color: var(--crit); }
 .ov-alert.warn { background: rgba(255,193,92,.07);  border: 1px solid rgba(255,193,92,.3);  color: #FFA940; }
 .ov-alert > div { flex: 1; } .ov-alert b { display: block; margin-bottom: 2px; font-size: 13px; } .ov-alert span { font-size: 12px; opacity: .85; }
 .ov-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 20px; color: var(--muted); font-size: 13px; }
@@ -1639,7 +1639,7 @@ onBeforeUnmount(() => {
 .lg-col-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── 场景列表一屏布局 ── */
-.sc-page { display: grid; grid-template-columns: 270px 1fr; gap: 14px; height: calc(100vh - 108px); }
+.sc-page { display: grid; grid-template-columns: 270px 1fr; gap: 14px; height: var(--workspace-h); }
 .sc-list { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .sc-list-hd { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 8px; flex: none; }
 .sc-list-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
@@ -1649,7 +1649,7 @@ onBeforeUnmount(() => {
 .sc-filter-label { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: block; }
 .sc-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; }
 .sc-tags button { padding: 2px 8px; font: inherit; font-size: 11.5px; color: var(--muted); cursor: pointer; background: rgba(46,211,230,.04); border: 1px solid var(--line); border-radius: 3px; transition: all .15s; }
-.sc-tags button.on { color: #fff; border-color: var(--accent); background: var(--accent-soft); }
+.sc-tags button.on { color: var(--title); border-color: var(--accent); background: var(--accent-soft); }
 .sc-items { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 8px; }
 .sc-item { width: 100%; display: flex; gap: 10px; align-items: center; padding: 8px 10px; margin-top: 4px; font: inherit; color: var(--text); text-align: left; cursor: pointer; background: transparent; border: 1px solid transparent; border-radius: 6px; transition: all .18s; }
 .sc-item:hover { background: rgba(46,211,230,.05); }
@@ -1667,12 +1667,12 @@ onBeforeUnmount(() => {
 .sc-hd { flex: none; padding: 14px 20px; background: linear-gradient(120deg, color-mix(in srgb, var(--c) 14%, rgba(22,42,69,.9)), rgba(19,38,63,.85) 55%) !important; }
 .sc-hd-top { display: flex; gap: 16px; align-items: flex-start; }
 .sc-hd-info { flex: 1; min-width: 0; }
-.sc-hd-info h3 { margin: 2px 0 5px; font-size: 18px; color: #fff; letter-spacing: .3px; }
+.sc-hd-info h3 { margin: 2px 0 5px; font-size: 18px; color: var(--title); letter-spacing: .3px; }
 .sc-hd-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sc-hd-meta { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; min-width: 260px; }
-.sc-hd-meta > div { padding: 6px 10px; background: rgba(0,0,0,.2); border-radius: 4px; }
+.sc-hd-meta > div { padding: 6px 10px; background: var(--surface-2); border-radius: 4px; }
 .sc-hd-meta small { display: block; font-size: 11px; color: rgba(255,255,255,.5); margin-bottom: 2px; }
-.sc-hd-meta b { font-size: 13px; color: #fff; font-weight: 500; }
+.sc-hd-meta b { font-size: 13px; color: var(--title); font-weight: 500; }
 .sc-hd-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 /* body 占满剩余空间 */
 .sc-body { padding: 0; overflow: hidden; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -1695,8 +1695,8 @@ onBeforeUnmount(() => {
 .lc-track { display: flex; align-items: flex-start; }
 .lc-node { display: flex; flex-direction: column; align-items: center; position: relative; flex: 1; }
 .lc-dot { width: 28px; height: 28px; border-radius: 50%; background: rgba(46,211,230,.08); border: 2px solid rgba(46,211,230,.2); display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); z-index: 1; transition: all .3s; }
-.lc-node.done   .lc-dot { background: rgba(69,227,168,.15); border-color: #45E3A8; color: #45E3A8; }
-.lc-node.active .lc-dot { background: rgba(46,211,230,.2); border-color: var(--accent); color: #fff; box-shadow: 0 0 12px rgba(46,211,230,.4); }
+.lc-node.done   .lc-dot { background: rgba(69,227,168,.15); border-color: #45E3A8; color: var(--ok); }
+.lc-node.active .lc-dot { background: rgba(46,211,230,.2); border-color: var(--accent); color: var(--title); box-shadow: 0 0 12px rgba(46,211,230,.4); }
 .lc-conn { position: absolute; top: 13px; left: 50%; right: -50%; height: 2px; background: rgba(46,211,230,.12); z-index: 0; }
 .lc-node.done .lc-conn { background: rgba(69,227,168,.45); }
 .lc-label { margin-top: 8px; font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; }
@@ -1745,7 +1745,7 @@ onBeforeUnmount(() => {
 .rc-f > :deep(.ant-select), .rc-f > :deep(.ant-input-affix-wrapper), .rc-f > :deep(.ant-input) { flex: 1; min-width: 0; }
 .rc-btns { display: flex; justify-content: flex-end; gap: 8px; }
 .bz-ops a { margin-right: 12px; font-size: 12.5px; cursor: pointer; color: var(--accent); }
-.bz-ops a.d { color: #FF7A7A; }
+.bz-ops a.d { color: var(--crit); }
 .bz-empty { padding: 40px 16px; text-align: center; color: var(--muted); font-size: 13px; }
 
 /* ── 预约排程 ── */
@@ -1753,7 +1753,7 @@ onBeforeUnmount(() => {
 .bk-view-switch button { padding: 4px 12px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: none; cursor: pointer; display: flex; align-items: center; gap: 5px; transition: all .15s; }
 .bk-view-switch button.on { background: rgba(46,211,230,.15); color: var(--accent); }
 .bk-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
-.bk-kpi { padding: 14px 20px 12px; background: rgba(22,40,64,.7); border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 4px; }
+.bk-kpi { padding: 14px 20px 12px; background: var(--surface); border: 1px solid var(--line);  border-radius: 4px; }
 .bk-kpi small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .bk-kpi b { font-size: 26px; font-weight: 600; }
 
@@ -1794,7 +1794,7 @@ onBeforeUnmount(() => {
 .bk-day-meta em { font-style: normal; }
 .bk-day-actions { flex: none; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
 .bk-day-actions a { font-size: 12px; cursor: pointer; color: var(--accent); }
-.bk-day-actions a.d { color: #FF7A7A; }
+.bk-day-actions a.d { color: var(--crit); }
 
 /* 监控视频弹窗 */
 .cam-wrap { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; }
@@ -1804,4 +1804,10 @@ onBeforeUnmount(() => {
 .cam-placeholder { height: 150px; background: rgba(0,0,0,.35); border: 1px solid rgba(46,211,230,.15); border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted, #8899aa); font-size: 12px; }
 .cam-label { font-size: 11px; color: var(--muted, #8899aa); padding: 0 2px; font-family: var(--mono, monospace); }
 .cam-footer { display: flex; justify-content: center; padding-top: 4px; }
+.ov-title { font-size: 22px; font-weight: 600; margin: 0; }
+@media (max-width: 1160px) {
+  .ov-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ov-page { min-height: 740px; }
+  .sc-page { grid-template-columns: 220px minmax(0, 1fr); }
+}
 </style>

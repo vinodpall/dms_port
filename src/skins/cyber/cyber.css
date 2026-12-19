@@ -13,39 +13,8 @@
 .cy button { font: inherit; color: inherit; }
 .cy :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
-/* 品牌 */
-.cy-brand { display: flex; align-items: center; gap: 12px; }
-.cy-brand > div { display: flex; flex-direction: column; line-height: 1.25; }
-.cy-brand b { font-size: 17px; font-weight: 600; letter-spacing: 2px; text-shadow: 0 0 12px rgba(46,211,230,.45); }
-.cy-brand small { color: var(--muted); font: 10.5px var(--mono); letter-spacing: 2px; margin-top: 3px; opacity: .85; }
-
-/* 扫描光束 */
-.cy-scan { position: fixed; inset: 0 0 auto; height: 30vh; pointer-events: none; z-index: 1; opacity: .45;
-  background: linear-gradient(180deg, transparent, rgba(46,211,230,.04) 60%, rgba(46,211,230,.09) 92%, transparent);
-  animation: cy-scan 12s cubic-bezier(.5,0,.5,1) infinite; }
-@keyframes cy-scan { 0% { transform: translateY(-40vh); } 100% { transform: translateY(110vh); } }
-
-/* 透视网格地面 */
-.cy-floor { position: absolute; left: -20%; right: -20%; bottom: 0; height: 46vh; pointer-events: none; z-index: 0;
-  background-image: linear-gradient(rgba(46,211,230,.22) 1px, transparent 1px), linear-gradient(90deg, rgba(46,211,230,.22) 1px, transparent 1px);
-  background-size: 64px 64px; transform: perspective(520px) rotateX(62deg); transform-origin: 50% 100%;
-  mask-image: linear-gradient(to top, #000 0%, rgba(0,0,0,.4) 45%, transparent 85%);
-  animation: cy-floor 6s linear infinite; }
-@keyframes cy-floor { to { background-position: 0 64px, 0 0; } }
-
-/* HUD 边角 */
-.cy-corner { position: absolute; width: 16px; height: 16px; border: 2px solid var(--cyan); pointer-events: none; filter: drop-shadow(0 0 4px rgba(46,211,230,.8)); }
-.cy-corner.tl { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
-.cy-corner.tr { top: -1px; right: -1px; border-left: 0; border-bottom: 0; }
-.cy-corner.bl { bottom: -1px; left: -1px; border-right: 0; border-top: 0; }
-.cy-corner.br { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
-
-/* 呼吸指示灯 */
-.cy i.dot, .cy-card-h i, .cy-hud-h i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: cy-blink 2s ease-in-out infinite; }
-@keyframes cy-blink { 50% { opacity: .35; } }
-
 /* ================= 登录页 ================= */
-.cy-login { --bg: #12253D; --field: #142842; display: grid; grid-template-columns: minmax(0, 1fr) 520px; height: 100vh; min-height: 640px; overflow: hidden; }
+.cy-login { --bg: #12253D; --field: #142842; display: grid; grid-template-columns: minmax(0, 1fr) 520px; min-height: max(640px, 100vh); overflow: hidden; }
 .cy-login-bg { position: absolute; inset: 0; z-index: 0; background: #12253D; }
 .cy-login-fade { position: absolute; inset: 0; z-index: 0; pointer-events: none;
   background:
@@ -73,6 +42,7 @@
 .fx-led { fill: #5CFFC1; filter: drop-shadow(0 0 6px #5CFFC1) drop-shadow(0 0 12px rgba(92,255,193,.5)); animation: fx-led 4.5s ease-in-out infinite; }
 @keyframes fx-led { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
 
+.cy-side { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; padding: 40px 80px 40px 20px; }
 /* 入场 */
 .cy-title { animation: cy-fade-down .8s .2s both; }
 .cy-card { animation: cy-card-in .9s .35s cubic-bezier(.2,.7,.2,1) both; }
@@ -91,35 +61,13 @@
 .cy-title p { margin: 5px 0 0; font: 10.5px var(--mono); letter-spacing: 3.2px; color: var(--cyan); opacity: .8; }
 .cy-stage { position: relative; z-index: 1; min-width: 0; }
 
-/* 登录卡 */
-.cy-side { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: center; padding: 40px 80px 40px 20px; }
-.cy-card { position: relative; padding: 44px 40px 40px; border-radius: 6px;
-  background: linear-gradient(160deg, rgba(36,67,105,.92), rgba(20,40,66,.94) 55%, rgba(18,35,58,.96));
-  border: 1px solid rgba(46,211,230,.28); backdrop-filter: blur(18px);
-  box-shadow: 0 0 0 1px rgba(46,211,230,.06), 0 0 60px rgba(38,198,218,.14), 0 40px 90px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.07); }
-.cy-card::before { content: ''; position: absolute; left: 24px; right: 24px; top: -1px; height: 2px; border-radius: 2px;
-  background: linear-gradient(90deg, transparent, var(--cyan) 30%, #4FA3FF 70%, transparent); box-shadow: 0 0 14px rgba(46,211,230,.8); }
-.cy-card::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
-  background: conic-gradient(from var(--ang, 0deg), transparent 0 75%, rgba(127,243,255,.9) 88%, transparent 100%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: cy-border 10s linear infinite; }
-@property --ang { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
-@keyframes cy-border { to { --ang: 360deg; } }
-.cy-card .cy-corner { width: 14px; height: 14px; border-width: 2px; border-color: var(--cyan); opacity: .9; }
-.cy-card .cy-corner.tl { top: -2px; left: -2px; border-top-left-radius: 6px; }
-.cy-card .cy-corner.tr { top: -2px; right: -2px; border-top-right-radius: 6px; }
-.cy-card .cy-corner.bl { bottom: -2px; left: -2px; border-bottom-left-radius: 6px; }
-.cy-card .cy-corner.br { bottom: -2px; right: -2px; border-bottom-right-radius: 6px; }
-.cy-card-head { margin-bottom: 32px; }
-.cy-card h2 { margin: 0; font-size: 26px; line-height: 1.3; font-weight: 600; letter-spacing: 2px; color: #fff; }
-.cy-card .sub { margin: 10px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
-
 .cy-field { display: block; margin-bottom: 20px; }
 .cy-box { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; background: var(--field); border: 1px solid rgba(120,175,205,.22); border-radius: 4px; color: #9DB5CB; transition: border-color .2s, box-shadow .2s, color .2s; }
 .cy-box:hover { border-color: rgba(46,211,230,.45); }
 .cy-box:focus-within { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(46,211,230,.14); color: var(--cyan); }
 .cy-box.bad { border-color: var(--bad); }
 .cy-box input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: 15px var(--sans); letter-spacing: .3px; }
-.cy-box input::placeholder { color: #587589; }
+.cy-box input::placeholder { color: #a6bbd1; }
 .cy-box input:focus-visible { outline: none; }
 /* 浏览器自动填充：用内阴影覆盖默认灰/黄底色，保持与输入框同色 */
 .cy-box input:-webkit-autofill, .cy-box input:-webkit-autofill:hover, .cy-box input:-webkit-autofill:focus {
@@ -131,10 +79,6 @@
 .cy-row { display: flex; justify-content: space-between; align-items: center; margin: 0 0 28px; font-size: 13px; color: #9DB5CB; }
 .cy-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--muted); }
 .cy-check input { accent-color: var(--cyan-dk); width: 15px; height: 15px; margin: 0; cursor: pointer; }
-.cy-go { position: relative; overflow: hidden; width: 100%; height: 48px; border: 0; border-radius: 4px; cursor: pointer; box-shadow: 0 10px 28px rgba(30,136,229,.35);
-  background: linear-gradient(90deg, #13B4CC, #2C82F0); color: #fff !important; font-weight: 600; font-size: 16px; letter-spacing: 8px; text-indent: 8px;
-  transition: filter .2s, transform .2s; }
-.cy-go:hover { filter: brightness(1.1); }
 .cy-go:active { transform: translateY(1px); }
 .cy-go:disabled { opacity: .7; cursor: progress; }
 .cy-err { display: flex; align-items: center; gap: 8px; padding: 10px 14px; margin: -14px 0 20px; border-radius: 4px; border-left: 2px solid var(--bad); background: rgba(255,107,107,.1); color: #FFD0D0; font-size: 13px; }
@@ -143,13 +87,13 @@
 
 @media (max-width: 1100px) { .cy-login { grid-template-columns: minmax(0, 1fr) 460px; } .cy-side { padding-right: 48px; } }
 @media (max-width: 900px) {
-  .cy-login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; overflow: visible; }
-  .cy-hero { --h: 46vh; left: 0; top: 64px; translate: none; -webkit-mask-image: linear-gradient(#000 55%, transparent 96%); mask-image: linear-gradient(#000 55%, transparent 96%); }
+  .cy-login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; overflow: clip; }
+  .cy-hero { --h: min(46vh, 64vw); left: 50%; margin-left: calc(var(--h) * -.77); top: 64px; translate: none; -webkit-mask-image: linear-gradient(#000 55%, transparent 96%); mask-image: linear-gradient(#000 55%, transparent 96%); }
   .cy-login-fade { display: none; }
   .cy-login-grid { display: none; }
   .cy-title { left: 20px; top: 18px; } .cy-title h1 { font-size: 20px; letter-spacing: 3px; } .cy-title svg { width: 36px; height: 36px; }
   .cy-title p { font-size: 9.5px; letter-spacing: 1.6px; }
-  .cy-stage { height: 34vh; }
+  .cy-stage { height: min(34vh, 46vw); margin-top: 48px; }
   .cy-side { padding: 0 16px 40px; justify-content: flex-start; }
   .cy-card { padding: 32px 22px 28px; }
 }
@@ -174,43 +118,51 @@
     linear-gradient(rgba(46,211,230,.10) 1px, transparent 1px) 0 0 / 48px 48px,
     linear-gradient(90deg, rgba(46,211,230,.10) 1px, transparent 1px) 0 0 / 48px 48px; }
 
-/* ================= 登录卡片：通透玻璃（与数采登录页一致） ================= */
-.cy-card { padding: 46px 44px 36px; border-radius: 30px; border: 1px solid rgba(255,255,255,.06);
-  background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.015) 55%, rgba(255,255,255,.03));
-  -webkit-backdrop-filter: blur(7px) saturate(150%); backdrop-filter: blur(7px) saturate(150%);
-  box-shadow: 0 20px 60px rgba(0,0,0,.28), inset 0 1px 1px rgba(255,255,255,.25), inset 0 0 24px rgba(255,255,255,.03); }
-.cy-card::before { left: 0; right: 0; top: 0; bottom: 0; height: auto; border-radius: inherit; pointer-events: none; box-shadow: none;
-  background: radial-gradient(120% 55% at 50% 0%, rgba(255,255,255,.07), rgba(255,255,255,0) 70%); }
-.cy-card::after { animation: none;
-  background: linear-gradient(160deg, rgba(255,255,255,.55), rgba(255,255,255,.1) 40%, rgba(255,255,255,.05) 70%, rgba(255,255,255,.25)); }
-.cy-card > * { position: relative; }
-.cy-card-head { text-align: center; margin-bottom: 30px; }
-.cy-card h2 { font-size: 34px; font-weight: 500; letter-spacing: 6px; text-shadow: 0 2px 18px rgba(0,0,0,.3); }
-.cy-card .sub { font-size: 13.5px; color: rgba(235,245,255,.72); }
-.cy-field { margin-bottom: 18px; }
-.cy-lb { display: block; margin: 0 0 8px 2px; font-size: 13px; font-weight: 500; color: rgba(240,248,255,.88); }
-.cy-box { height: 50px; padding: 0 16px; border-radius: 14px; color: rgba(235,245,255,.65);
-  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.18); box-shadow: none; }
-.cy-box:hover { border-color: rgba(255,255,255,.32); }
-.cy-box:focus-within { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.55); box-shadow: 0 0 0 4px rgba(255,255,255,.07); color: #fff; }
-.cy-box.bad { border-color: var(--bad); }
-.cy-box input { font-size: 14.5px; }
-.cy-box input::placeholder { color: rgba(220,235,248,.45); }
-.cy-box input:-webkit-autofill, .cy-box input:-webkit-autofill:hover, .cy-box input:-webkit-autofill:focus { -webkit-box-shadow: 0 0 0 1000px #1a2c45 inset; box-shadow: 0 0 0 1000px #1a2c45 inset; }
-.cy-eye { border-radius: 8px; color: rgba(235,245,255,.6); }
-.cy-eye:hover { color: #fff; }
-.cy-check { color: rgba(235,245,255,.8); }
-.cy-check input { accent-color: #6FA8FF; }
-.cy-row { color: rgba(220,235,248,.6); }
-.cy-row > span { color: #8DB8FF; }
-.cy-go { height: 50px; border-radius: 14px; letter-spacing: 6px; font-weight: 500; color: #fff;
-  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.28); box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
-.cy-go:hover { filter: none; background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.42); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 8px 24px rgba(0,0,0,.2); }
-.cy-err { border-radius: 12px; border-left: 0; border: 1px solid rgba(255,122,122,.35); background: rgba(255,107,107,.12); }
-@media (max-width: 900px) { .cy-card { padding: 32px 22px 24px; border-radius: 22px; } .cy-card h2 { font-size: 28px; } .cy-lfloor { left: 50%; top: 30%; } }
 /* 自动填充：不再用深色内阴影盖底（会在输入框里形成一块发黑的矩形），改为延迟浏览器底色，保持透明 */
 .cy-box input:-webkit-autofill, .cy-box input:-webkit-autofill:hover, .cy-box input:-webkit-autofill:focus, .cy-box input:-webkit-autofill:active {
   -webkit-box-shadow: 0 0 0 1000px transparent inset !important; box-shadow: none !important; background-clip: text;
   -webkit-text-fill-color: #F3F8FC; caret-color: #F3F8FC; transition: background-color 99999s ease-out 0s; }
-/* 去掉卡片外侧的深色投影 */
-.cy-card { box-shadow: inset 0 1px 1px rgba(255,255,255,.25), inset 0 0 24px rgba(255,255,255,.03); }
+/* 液态玻璃集中在表单。场景与 SVG 路线始终按同一比例缩放。 */
+.cy-login { color-scheme: dark; }
+.cy-side::before {
+  content: ''; position: absolute; inset: 15% 0; pointer-events: none;
+  background: radial-gradient(ellipse 45% 42% at 20% 33%, #2798b64d, transparent),
+              radial-gradient(ellipse 48% 38% at 70% 72%, #317ee244, transparent);
+}
+.cy-card {
+  position: relative; padding: 40px; border-radius: 26px;
+  background: linear-gradient(138deg, #ffffff17, #c1e4ff07 55%, #e8f4ff10), #10243a59;
+  backdrop-filter: blur(28px) saturate(170%) brightness(1.06);
+  -webkit-backdrop-filter: blur(28px) saturate(170%) brightness(1.06);
+  box-shadow: inset 0 2px 4px #e6f7ff1c, inset 0 -4px 14px #97d7ff09, 0 20px 48px #04132530;
+}
+.cy-card::after {
+  content: ''; pointer-events: none; position: absolute; inset: 0; border-radius: inherit; padding: 1px;
+  background: linear-gradient(145deg, #eeffffb0, #b6e9ff26 38%, #c3d8ee14 68%, #cdfaff70);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.cy-card-head { margin-bottom: 28px; }
+.cy-card h2 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .04em; text-align: center; color: #fff; }
+.cy-lb { display: block; margin: 0 0 8px 1px; color: #e2effa; }
+.cy-box { border-radius: 12px; background: #081a2d4d; border-color: #daf5ff38; box-shadow: inset 0 2px 4px #08132230; }
+.cy-box .ic { color: currentColor; }
+.cy-box input { font-size: 14px; }
+.cy-row { color: #c2d4e4; }
+.cy-card .cy-go {
+  width: 100%; height: 48px; border: 1px solid #c1f7ff47; border-radius: 12px;
+  color: white; background: linear-gradient(120deg, #118eac, #167ab3);
+  font-size: 16px; letter-spacing: .24em; text-indent: .24em; font-weight: 600;
+  box-shadow: inset 0 1px 1px #ffffff2b; transition: filter .2s;
+}
+.cy-go:hover { filter: brightness(1.12); }
+@media (max-width: 900px) {
+  .cy-side { align-items: center; }
+  .cy-card { width: min(100%,420px); padding: 28px 24px; border-radius: 22px; }
+  .cy-card h2 { font-size: 24px; }
+  .cy-lfloor { left: 50%; top: 30%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cy-login *, .cy-login *::before { animation: none !important; }
+  .cy-hero-fx { display: none; }
+}

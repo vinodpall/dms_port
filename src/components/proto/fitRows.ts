@@ -18,7 +18,7 @@ export function useFitRows(host: Ref<HTMLElement | undefined>, rowH: number, res
   const size = ref(10)
   let busy = false
   async function calc() {
-    if (busy || !host.value) return
+    if (busy || !host.value?.getClientRects().length) return
     busy = true
     try {
       const body = host.value.querySelector('.ant-table-tbody') as HTMLElement | null
@@ -29,7 +29,19 @@ export function useFitRows(host: Ref<HTMLElement | undefined>, rowH: number, res
       for (let i = 0; i < 20 && size.value > min && overflow(s); i++) { size.value--; await nextTick() }
     } finally { busy = false }
   }
-  onMounted(() => { nextTick(calc); window.addEventListener('resize', calc) })
-  onBeforeUnmount(() => window.removeEventListener('resize', calc))
+  let observer: ResizeObserver | undefined
+  onMounted(() => {
+    nextTick(calc)
+    window.addEventListener('resize', calc)
+    if (!host.value) return
+    let width = 0
+    observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === width) return
+      width = entry.contentRect.width
+      if (width) void calc()
+    })
+    observer.observe(host.value)
+  })
+  onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('resize', calc) })
   return { size, calc }
 }

@@ -213,7 +213,7 @@ function delFault(row: FaultOut) {
     <div class="pp-head">
       <div>
         <h2>故障登记</h2>
-        <p>设备异常自动告警与人工故障工单闭环（待处理 {{ stats.open ?? 0 }} · 处理中 {{ stats.processing ?? 0 }} · 已解决 {{ stats.resolved ?? 0 }}）</p>
+        <p>待处理 {{ stats.open ?? 0 }} · 处理中 {{ stats.processing ?? 0 }} · 已解决 {{ stats.resolved ?? 0 }}</p>
       </div>
       <div class="r" style="margin-left:auto">
         <a-button type="primary" @click="openAdd"><PlusOutlined />新增故障登记</a-button>

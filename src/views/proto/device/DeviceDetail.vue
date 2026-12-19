@@ -407,7 +407,7 @@ function del() {
 .dd-head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
 .dd-back { font-size: 16px; color: var(--muted); flex: none; }
 .dd-ic { flex: none; width: 50px; height: 50px; overflow: hidden; display: grid; place-items: center;
-  background: linear-gradient(135deg, rgba(46,211,230,.12), rgba(76,141,255,.06)); border: 1px solid rgba(46,211,230,.28); border-radius: 10px; box-shadow: 0 4px 14px rgba(0,0,0,.22); }
+  background: var(--accent-soft); border-radius: 8px; }
 .dd-t { flex: 1; min-width: 240px; }
 .dd-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .dd-title b { font-size: 20px; font-weight: 600; color: var(--title); line-height: 1.2; }
@@ -416,7 +416,7 @@ function del() {
 
 .dd-code { font-size: 12px; color: var(--muted); }
 .dd-t i { margin: 0 5px; font-style: normal; }
-.unavailable, .dd-codec, .warning b { color: #ffc15c !important; }
+.unavailable, .warning b { color: var(--warn) !important; } .dd-codec { color: #ffc15c; }
 .dd-fault { margin-bottom: 12px; }
 .dd-grid { display: grid; grid-template-columns: minmax(0, min(48%, 700px)) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
 .dd-grid.solo { display: block; }
@@ -427,7 +427,7 @@ function del() {
 .dd-cam { position: relative; flex: 1 0 auto; aspect-ratio: 16 / 9; margin: 12px; background: #091524; border-radius: 7px; overflow: hidden; }
 .dd-cam > :deep(.rtv) { position: absolute; inset: 0; }
 .dd-codec { position: absolute; left: 12px; bottom: 10px; }
-.dd-empty { height: 100%; min-height: 90px; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--muted); }
+.dd-empty { background: var(--surface-2); height: 100%; min-height: 90px; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--muted); }
 .dd-empty :deep(.anticon) { font-size: 30px; color: var(--faint); }
 .dd-console { gap: 14px; }
 .dd-overview { container: overview / inline-size; min-width: 0; }
@@ -451,7 +451,7 @@ function del() {
 .solo .dd-console { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(390px,100%), 1fr)); }
 .dd-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .dd-filters button { padding: 4px 13px; background: transparent; border: 1px solid transparent; font: inherit; color: var(--muted); cursor: pointer; border-radius: 5px; }
-.dd-filters button:hover, .dd-filters button.active { color: var(--cyan); background: rgba(46,211,230,.09); border-color: rgba(46,211,230,.22); }
+.dd-filters button:hover, .dd-filters button.active { color: var(--accent-text); background: var(--accent-soft); }
 .dd-data { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 0 32px; }
 .dd-data > div { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 12px 4px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .dd-data b { font-size: 15px; text-align: right; overflow-wrap: anywhere; }
@@ -465,7 +465,7 @@ function del() {
 .dd-desc { margin-top: 4px; }
 
 /* 全部通道无流时缩小占位区，切换有流设备的相机时保持布局稳定。 */
-.vacant .dd-cam { aspect-ratio: auto; min-height: 104px; }
+.vacant .dd-cam { background: var(--surface-2); aspect-ratio: auto; min-height: 104px; }
 @container detail (width >= 820px) {
   .vacant { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 14px 16px; }
   .vacant .dd-console { display: contents; }

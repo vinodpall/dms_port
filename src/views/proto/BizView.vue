@@ -236,15 +236,19 @@ const estop = async () => {
 
 <style scoped>
 .bv-empty { padding: 80px 24px; text-align: center; }
-.bv-offtip { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; margin-right: 10px; font-size: 12.5px; color: #FFC15C; background: rgba(255,183,77,.08); border: 1px solid rgba(255,183,77,.35); border-radius: 7px; white-space: nowrap; }
+.bv-offtip { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; margin-right: 10px; font-size: 12.5px; color: var(--warn); background: rgba(255,183,77,.08); border: 1px solid rgba(255,183,77,.35); border-radius: 7px; white-space: nowrap; }
 .bv-offtip i { width: 7px; height: 7px; border-radius: 50%; background: #FFC15C; box-shadow: 0 0 6px #FFC15C; }
 .bv-pl { padding: 8px 16px 12px; }
 .bv-park { display: none; }
 .bv-rb { display: flex; align-items: center; height: 30px; padding-left: 10px; margin-right: 8px; background: rgba(46,211,230,.06); border: 1px solid var(--line-strong); border-radius: 7px; }
 .bv-rb:hover { border-color: rgba(46,211,230,.6); }
 .bv-rb > i { width: 7px; height: 7px; border-radius: 50%; }
-.bv-rb :deep(.ant-select) { width: 210px; } .bv-rb :deep(.ant-select-selection-item) { font-weight: 500; color: #fff; }
+.bv-rb :deep(.ant-select) { width: clamp(140px, 15vw, 210px); } .bv-rb :deep(.ant-select-selection-item) { font-weight: 500; color: var(--title); }
 .bv-stop { margin-right: 10px; }
 .bv-opt { display: flex; align-items: center; gap: 8px; } .bv-opt i { width: 7px; height: 7px; border-radius: 50%; } .bv-opt b { font-size: 12.5px; } .bv-opt span { flex: 1; } .bv-opt em { font-style: normal; font-size: 11px; color: var(--muted); } .bv-opt small { font-size: 11px; color: var(--faint); }
 .bv-tabs :deep(.ant-tabs-nav) { margin-bottom: 14px; }
+@media (max-width: 1250px) {
+  .bv-rb :deep(.ant-select) { width: 148px; }
+  .bv-offtip { margin-right: 2px; padding: 0 6px; }
+}
 </style>

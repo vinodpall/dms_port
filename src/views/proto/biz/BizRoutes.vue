@@ -768,7 +768,7 @@ const actionLabel = (k: string) => actionNames.value[k] || k
 .bz-fill > .pp-panel-h h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rt-gsel { flex: 1; min-width: 0; margin-left: 10px; }
 .rt-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.rt-pts { list-style: none; margin: 0; padding: 4px 8px; max-height: calc(100vh - 280px); }
+.rt-pts { list-style: none; margin: 0; padding: 4px 8px; max-height: calc(var(--workspace-h) - 172px); }
 .rt-pts li { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-bottom: 1px dashed var(--line); cursor: pointer; border-radius: 7px; }
 .rt-pts li:hover { background: rgba(46,211,230,.05); } .rt-pts li.on { background: var(--accent-soft); }
 .rt-pts li > i { width: 22px; height: 22px; flex: none; display: grid; place-items: center; font-size: 11px; font-style: normal; color: #FFD08A; border: 1.5px solid #FFC15C; border-radius: 50%; }

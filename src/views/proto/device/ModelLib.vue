@@ -205,7 +205,7 @@ const del = (m: DeviceModel) =>
 
 <template>
   <div class="pp-head">
-    <div><h2>型号管理</h2><p>维护设备型号编码、规格参数与插件能力覆盖配置</p></div>
+    <h2>型号管理</h2>
     <div v-if="session.can('robots:model')" class="r" style="margin-left:auto; display:flex; gap:8px"><a-button @click="typesOpen = true"><AppstoreOutlined />设备类型</a-button><a-button type="primary" @click="edit()"><PlusOutlined />新增型号</a-button></div>
   </div>
 

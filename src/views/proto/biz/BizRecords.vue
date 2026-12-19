@@ -309,5 +309,5 @@ onMounted(() => loadResults(1))
 .rc-f { display: flex; align-items: center; gap: 8px; min-width: 0; } .rc-f > span { flex: none; } .rc-f > :deep(.ant-select), .rc-f > :deep(.ant-picker), .rc-f > :deep(.ant-input-affix-wrapper) { flex: 1; min-width: 0; }
 .rc-f.w { grid-column: span 2; }
 .rc-btns { grid-column: span 6; display: flex; justify-content: flex-end; gap: 8px; }
-.ng { color: #FF7A7A; }
+.ng { color: var(--crit); }
 </style>

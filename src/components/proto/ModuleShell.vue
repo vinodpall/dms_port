@@ -8,15 +8,17 @@ import { PLATFORM } from '@/constants'
 import { useClock } from '@/composables/entry'
 import { useSession } from '@/stores/session'
 import { authApi, wsClient, type NotificationOut } from '@/api'
-import '@/styles/pages.css'
+import ThemeSwitch from '@/components/ThemeSwitch.vue'
+import QuickJump from './QuickJump.vue'
 
 export interface ShellNotice { id: string | number; level: 'crit' | 'warn' | 'info'; title: string; desc: string; time: string; read?: boolean; link?: string | null }
 export interface ShellMenu { key: string; label: string; icon?: unknown; group?: string; badge?: number; soft?: boolean }
-const props = withDefaults(defineProps<{ title: string; en: string; menu?: ShellMenu[]; active?: string; flush?: boolean; noBell?: boolean; notices?: ShellNotice[] }>(), { menu: () => [], active: '', flush: false, noBell: false, notices: undefined })
+const props = withDefaults(defineProps<{ title: string; en: string; customSearch?: boolean; menu?: ShellMenu[]; active?: string; flush?: boolean; noBell?: boolean; notices?: ShellNotice[] }>(), { menu: () => [], active: '', flush: false, noBell: false, notices: undefined })
 const emit = defineEmits<{ 'update:active': [string] }>()
 const router = useRouter()
 const session = useSession()
 const { time } = useClock()
+const current = computed(() => props.menu.find(item => item.key === props.active))
 const selected = computed(() => [props.active])
 const groups = computed(() => {
   const out: { g: string; items: ShellMenu[] }[] = []
@@ -110,14 +112,20 @@ const logout = () => { session.logout(); router.replace({ name: 'login' }) }
 <template>
   <div class="pp">
     <header class="pp-top">
-      <div class="pp-brand" role="link" tabindex="0" @click="router.push('/portal')" @keydown.enter="router.push('/portal')">
-        <BrandMark />
-        <div><b>{{ PLATFORM.name }}</b><small>{{ PLATFORM.en }}</small></div>
-      </div>
-      <i class="pp-sep" />
-      <div class="pp-mod"><b>{{ title }}</b><small>{{ en }}</small></div>
+      <button type="button" class="pp-brand" aria-label="返回模块选择" @click="router.push('/portal')">
+        <BrandMark /><b>{{ PLATFORM.name }}</b>
+      </button>
+      <nav class="pp-crumb" aria-label="当前位置">
+        <span>{{ title }}</span>
+        <template v-if="current">
+          <span class="pp-crumb-sep">/</span>
+          <span class="pp-crumb-cur" aria-current="page">{{ current.label }}</span>
+        </template>
+      </nav>
       <div class="pp-top-r">
         <slot name="extra" />
+        <QuickJump v-if="!customSearch && menu.length" :items="menu" @select="emit('update:active', $event)" />
+        <ThemeSwitch />
         <a-popover v-if="!noBell" v-model:open="bellOpen" trigger="click" placement="bottomRight" :arrow="false" overlay-class-name="plain-pop">
           <template #content>
             <div style="width:360px;max-width:92vw">
@@ -133,9 +141,12 @@ const logout = () => { session.logout(); router.replace({ name: 'login' }) }
           </template>
           <a-badge :count="unread" size="small" :offset="[-6, 6]"><a-button type="text" class="pp-ico" :aria-label="`通知，${unread} 条未读`"><BellOutlined /></a-button></a-badge>
         </a-popover>
-        <span class="pp-clock">{{ time }}</span>
+        <span v-if="active === 'wall'" class="pp-clock">{{ time }}</span>
         <a-dropdown placement="bottomRight">
-          <div class="pp-user"><span class="av">{{ session.info.init }}</span><span>{{ session.info.user }}<small>{{ session.info.name }}</small></span></div>
+          <button type="button" class="pp-user" aria-label="用户菜单">
+            <span class="av">{{ session.info.init }}</span>
+            <span class="pp-user-info">{{ session.info.user }}<small v-if="session.info.name !== session.info.user">{{ session.info.name }}</small></span>
+          </button>
           <template #overlay>
             <a-menu>
               <a-menu-item key="portal" @click="router.push('/portal')"><AppstoreOutlined /> 模块导航</a-menu-item>
@@ -151,10 +162,10 @@ const logout = () => { session.logout(); router.replace({ name: 'login' }) }
         <a-menu mode="inline" :inline-collapsed="collapsed" :selected-keys="selected" class="pp-menu" @click="(e: any) => emit('update:active', String(e.key))">
           <template v-for="(g, gi) in groups" :key="gi">
             <a-menu-item-group v-if="g.g" :title="g.g">
-              <a-menu-item v-for="m in g.items" :key="m.key"><template #icon><component :is="m.icon" /></template>{{ m.label }}<span v-if="m.badge" class="pp-mbadge" :class="{ soft: m.soft }">{{ m.badge }}</span></a-menu-item>
+              <a-menu-item v-for="m in g.items" :key="m.key"><template #icon><component :is="m.icon" /></template><span class="pp-menu-name">{{ m.label }}</span><span v-if="m.badge" class="pp-mbadge" :class="{ soft: m.soft }">{{ m.badge }}</span></a-menu-item>
             </a-menu-item-group>
             <template v-else>
-              <a-menu-item v-for="m in g.items" :key="m.key"><template #icon><component :is="m.icon" /></template>{{ m.label }}<span v-if="m.badge" class="pp-mbadge" :class="{ soft: m.soft }">{{ m.badge }}</span></a-menu-item>
+              <a-menu-item v-for="m in g.items" :key="m.key"><template #icon><component :is="m.icon" /></template><span class="pp-menu-name">{{ m.label }}</span><span v-if="m.badge" class="pp-mbadge" :class="{ soft: m.soft }">{{ m.badge }}</span></a-menu-item>
             </template>
           </template>
         </a-menu>

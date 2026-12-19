@@ -151,7 +151,7 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .panel .cp-row { flex-wrap: wrap; min-width: 0; }
 .panel .cp-row > span { max-width: 100%; overflow-wrap: anywhere; }
 .panel .cp-row :deep(.ant-radio-group) { max-width: 100%; }
-.cp-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 34px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 500; color: #D6E8F3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; background: rgba(46,211,230,.08); border: 1px solid rgba(46,211,230,.28); border-radius: 8px; transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
+.cp-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 34px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; background: var(--btn-bg); border: 1px solid var(--line-strong); border-radius: 6px; transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
 .rb-txt { min-width: 0; overflow-wrap: anywhere; }
 .rb-txt b { font-weight: inherit; }
 .cp-btn.launcher { justify-content: flex-start; gap: 10px; padding: 8px 12px; min-height: 42px; height: auto; text-align: left; white-space: normal; }
@@ -159,24 +159,24 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .cp-open { margin-left: auto; font-size: 11px; color: var(--muted); }
 .cp-btn:disabled .rb-ic, .cp-btn:disabled .cp-open { color: inherit; }
 .cp-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-.cp-btn:hover:not(:disabled) { color: #fff; border-color: #2ED3E6; background: rgba(46,211,230,.16); }
-.cp-btn:disabled { color: rgba(182,202,220,.4); cursor: not-allowed; background: rgba(255,255,255,.03); border-color: rgba(140,175,220,.14); }
-.cp-btn.busy { color: #9FE6EF; border-color: rgba(46,211,230,.55); background: rgba(46,211,230,.14); }
-.cp-btn.danger:not(:disabled):not(.stop) { color: #FF9A9A; background: rgba(255,107,107,.08); border-color: rgba(255,122,122,.4); }
-.cp-btn.danger:not(:disabled):not(.stop):hover { color: #fff; background: rgba(255,107,107,.2); border-color: #FF7A7A; }
-.cp-btn.stop:not(:disabled) { color: #fff; background: linear-gradient(135deg, #D94545, #B83030); border-color: #EE5E5E; box-shadow: 0 2px 10px rgba(217,69,69,.28); font-weight: 600; letter-spacing: 1px; }
-.cp-btn.stop:hover:not(:disabled) { background: linear-gradient(135deg, #E65050, #C93838); border-color: #FF7878; }
+.cp-btn:hover:not(:disabled) { color: var(--accent-text); border-color: var(--accent); background: rgba(46,211,230,.16); }
+.cp-btn:disabled { color: var(--faint); cursor: not-allowed; background: rgba(255,255,255,.03); border-color: rgba(140,175,220,.14); }
+.cp-btn.busy { color: var(--accent-text); border-color: rgba(46,211,230,.55); background: rgba(46,211,230,.14); }
+.cp-btn.danger:not(:disabled):not(.stop) { color: var(--crit); background: rgba(255,107,107,.08); border-color: rgba(255,122,122,.4); }
+.cp-btn.danger:not(:disabled):not(.stop):hover { color: var(--crit); background: var(--crit-soft); border-color: #FF7A7A; }
+.cp-btn.stop:not(:disabled) { color: #fff; background:  #c83c3c; border-color: #EE5E5E; font-weight: 600; letter-spacing: 1px; }
+.cp-btn.stop:hover:not(:disabled) { background: #b83131; border-color: #FF7878; }
 .cp-btn.stop:disabled { color: rgba(255,176,176,.45); background: rgba(217,69,69,.1); border-color: rgba(255,122,122,.2); }
 /* 设备详情的插件控件按实际可用宽度换行，标题栏和正文都参与正常布局。 */
 .adaptive .cp-items { display: flex; flex-wrap: wrap; }
 .adaptive .cp-btn, .adaptive .cp-tg { flex: 1 1 156px; min-width: 0; overflow-wrap: anywhere; }
 .adaptive .cp-btn { width: auto; height: auto; min-height: 34px; white-space: normal; padding-block: 5px; }
 .adaptive .cp-btn.stop { flex: 0 1 auto; min-width: min(106px, 100%); }
-.adaptive .cp-btn.stop:not(.emergency):not(:disabled) { background: rgba(217,69,69,.09); border-color: rgba(255,122,122,.65); color: #ffacac; box-shadow: none; }
+.adaptive .cp-btn.stop:not(.emergency):not(:disabled) { background: rgba(217,69,69,.09); border-color: rgba(255,122,122,.65); color: var(--crit); box-shadow: none; }
 .adaptive .cp-btn.stop:not(.emergency):hover:not(:disabled) { background: rgba(217,69,69,.24); }
 .adaptive .cp-row { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 .adaptive .cp-row > span { max-width: 100%; }
-.adaptive .cp-row :deep(.ant-radio-group) { display: flex; max-width: 100%; }
+.adaptive .cp-row :deep(.ant-radio-group) { display: flex; flex-wrap: wrap; max-width: 100%; }
 .adaptive .cp-row :deep(.ant-radio-button-wrapper) { display: grid; place-items: center; min-width: 0; height: auto; min-height: 26px; line-height: 1.4; white-space: normal; text-align: center; padding: 3px 7px; }
 .adaptive .cp-row.sl :deep(.ant-slider) { flex-basis: 100px; }
 .cp-switch { display: flex; flex-shrink: 0; }
@@ -185,22 +185,22 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .adaptive .cp-tg { gap: 7px; }
 .adaptive .cp-tg small { flex: none; max-width: 42%; }
 /* 业务首页显示插件描述 */
-.cp-btn.rich { flex-direction: row; align-items: center; justify-content: flex-start; height: auto; min-height: 60px; padding: 10px 12px; gap: 10px; text-align: left; border-color: color-mix(in srgb, var(--cyan) 35%, transparent); background: rgba(46,211,230,.06); white-space: normal; }
+.cp-btn.rich { flex-direction: row; align-items: center; justify-content: flex-start; height: auto; min-height: 60px; padding: 10px 12px; gap: 10px; text-align: left; border-color: var(--line); background: var(--surface-2); white-space: normal; }
 .cp-btn.rich:hover:not(:disabled) { border-color: color-mix(in srgb, var(--cyan) 60%, transparent); background: rgba(46,211,230,.12); }
 .cp-btn.rich .rb-ic { flex: none; width: 32px; height: 32px; display: grid; place-items: center; font-size: 15px; color: var(--cyan); background: color-mix(in srgb, var(--cyan) 15%, transparent); border-radius: 8px; }
 .cp-btn.rich .rb-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cp-btn.rich .rb-txt b { font-size: 13.5px; font-weight: 600; color: var(--title); display: block; }
 .cp-btn.rich .rb-txt small { font-size: 11.5px; color: var(--muted); line-height: 1.35; display: block; white-space: normal; }
-.cp-tg, .cp-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px; font-size: 13px; background: rgba(16,36,60,.55); border: 1px solid rgba(110,175,220,.24); border-radius: 8px; }
+.cp-tg, .cp-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px; font-size: 13px; background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; }
 .cp-tg { cursor: pointer; } .cp-tg small { margin-left: auto; font-size: 12px; color: var(--faint); }
-.cp-tg.on { border-color: rgba(69,227,168,.45); background: rgba(69,227,168,.08); } .cp-tg.on small { color: #45E3A8; }
+.cp-tg.on { background: var(--good-soft); } .cp-tg.on small { color: var(--ok); }
 .cp-tg.dis, .cp-row.dis { opacity: .55; cursor: not-allowed; }
 .cp-row > span { flex: none; min-width: 60px; color: var(--muted); font-size: 12.5px; }
 .cp-row > :last-child:not(b) { margin-left: auto; }
 .cp-row.sl :deep(.ant-slider) { flex: 1; margin: 0 8px; }
 .cp-row.sl :deep(.ant-slider-rail) { height: 6px; border-radius: 3px; background: rgba(140,180,220,.22); }
-.cp-row.sl :deep(.ant-slider-track) { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #17BFD4, #2ED3E6); }
-.cp-row.sl :deep(.ant-slider-handle::after) { background: #0F1F35; box-shadow: 0 0 0 2.5px #2ED3E6, 0 0 8px rgba(46,211,230,.5); }
+.cp-row.sl :deep(.ant-slider-track) { height: 6px; border-radius: 3px; background: var(--accent); }
+.cp-row.sl :deep(.ant-slider-handle::after) { background: var(--surface); box-shadow: 0 0 0 2px var(--accent); }
 .cp-row.sl :deep(.ant-slider-handle:hover::after),
 .cp-row.sl :deep(.ant-slider-handle:focus::after) { box-shadow: 0 0 0 3px #7FF3FF, 0 0 12px rgba(46,211,230,.7); }
 .cp-row.sl :deep(.ant-slider-disabled .ant-slider-track) { background: rgba(46,211,230,.35); }
@@ -208,7 +208,7 @@ const groupColor = (g: ControlGroup) => capMeta(g === 'safety' ? 'alarm' : g ===
 .cp-row.sl b { flex: none; min-width: 54px; text-align: right; font-weight: 600; font-size: 12.5px; color: var(--accent-text, #8BEFFF); } .cp-row.sl b em { font-style: normal; color: var(--muted); margin-left: 2px; font-weight: 400; }
 /* 技能卡片 */
 .cards .cp-items { gap: 10px; }
-.cp-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-height: 104px; padding: 14px 14px 12px; text-align: left; font: inherit; color: var(--text); cursor: pointer; background: linear-gradient(160deg, rgba(46,211,230,.08), rgba(46,211,230,.02)); border: 1px solid var(--line); border-radius: 10px; transition: .18s; }
+.cp-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-height: 104px; padding: 14px 14px 12px; text-align: left; font: inherit; color: var(--text); cursor: pointer; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; transition: .18s; }
 .cp-card .ic { width: 34px; height: 34px; display: grid; place-items: center; margin-bottom: 4px; font-size: 17px; color: #2ED3E6; background: rgba(46,211,230,.12); border-radius: 9px; }
 .cp-card b { font-size: 14.5px; font-weight: 600; color: var(--title); }
 .cp-card small { font-size: 12px; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

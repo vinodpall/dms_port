@@ -187,7 +187,7 @@ async function save() {
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>权限配置</h2><p>按模块、页面与操作按钮逐级勾选权限；勾选操作会自动勾选所在页面权限，取消页面权限即清空该页所有操作</p></div>
+    <div><h2>权限配置</h2><p>选择操作会同时授权页面，取消页面将清空下属操作。</p></div>
     <div class="r" style="margin-left:auto; display:flex; gap:8px">
       <a-button :disabled="!dirty" @click="resetDraft">还原</a-button>
       <a-button type="primary" :loading="saving" :disabled="!dirty || locked" @click="save">保存</a-button>
@@ -264,7 +264,7 @@ async function save() {
   </a-spin>
 </template>
 <style scoped>
-.sp { height: calc(100vh - 190px); min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; }
+.sp { height: calc(var(--workspace-h) - 60px); min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; }
 .sp > .pp-panel { min-height: 0; display: flex; flex-direction: column; }
 .sp-t { padding: 4px 4px 12px; font-weight: 500; color: var(--title); }
 .sp-list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; }

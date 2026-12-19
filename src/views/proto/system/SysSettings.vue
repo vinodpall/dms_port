@@ -125,7 +125,7 @@ const wlCols = [
 </script>
 <template>
   <div class="pp-head">
-    <div><h2>系统设置</h2><p>管理平台运行参数与访问控制 IP 白名单</p></div>
+    <h2>系统设置</h2>
     <div class="r" style="margin-left:auto">
       <a-button type="primary" :loading="saving" @click="saveSettings"><SaveOutlined />保存设置</a-button>
     </div>
